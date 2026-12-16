@@ -457,17 +457,39 @@ void CyphalInterface::check_push(int32_t push_state, const CanardTransferMetadat
     }
 }
 
+static CanardRxSubscription* find_subscription(CanardInstance& canard, CanardPortID port_id, CanardTransferKind kind) {
+    auto* node = canard.rx_subscriptions[kind];
+    while (node) {
+        auto* sub = reinterpret_cast<CanardRxSubscription*>(node);
+        if (sub->port_id == port_id) return sub;
+        node = node->lr[port_id > sub->port_id];
+    }
+    return nullptr;
+}
+
 bool CyphalInterface::has_subscription(CanardPortID port_id, CanardTransferKind kind) const {
     if (static_cast<size_t>(kind) >= CANARD_NUM_TRANSFER_KINDS) return false;
     provider->lock_canard();
-    auto* node = provider->canard.rx_subscriptions[kind];
-    while (node) {
-        const auto current = reinterpret_cast<CanardRxSubscription*>(node)->port_id;
-        if (current == port_id) break;
-        node = node->lr[port_id > current];
+    const bool found = find_subscription(provider->canard, port_id, kind) != nullptr;
+    provider->unlock_canard();
+    return found;
+}
+
+void CyphalInterface::forget_response(const CanardRxTransfer& transfer) {
+    // When a late response arrives just as its ID wraps, libcanard would discard
+    // the next reply as a duplicate. Reset only this server's session on this port.
+    // This relies on libcanard internals and synchronous dispatch by a single RX loop.
+    // canardRxAccept has detached the payload and no new frame can have arrived
+    // in the session yet, so only the session allocation needs to be freed.
+    const auto& meta = transfer.metadata;
+    provider->lock_canard();
+    auto& canard = provider->canard;
+    if (auto* sub = find_subscription(canard, meta.port_id, CanardTransferKindResponse)) {
+        auto& session = sub->sessions[meta.remote_node_id];
+        canard.memory_free(&canard, session);
+        session = nullptr;
     }
     provider->unlock_canard();
-    return node != nullptr;
 }
 
 void CyphalInterface::unsubscribe(CanardPortID port_id, CanardTransferKind kind) {

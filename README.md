@@ -264,6 +264,8 @@ You can submit up to 32 requests per (port, node) pair. They run in order, and q
 
 `Busy` indicates a reserved port, a full queue or a temporarily unavailable transfer ID. `TransportError` indicates a serialization or TX enqueue failure. Destroying the client marks pending requests as `Cancelled` and discards undispatched callbacks. To run those callbacks, call `cancel()` and let the dispatcher process the cancellation before destroying the client.
 
+After an in-flight request times out or is cancelled, the library reserves its transfer ID. The first late response releases the ID without invoking the handler again. If the reply is lost, the reservation expires 2 s after the original deadline and is cleared when the session is next serviced. While the counter points to a reserved ID, requests for that pair return `Busy`. The counter never skips an ID. Once an ID is reused, an old duplicate is indistinguishable from a new response.
+
 <details>
 <summary>More examples</summary>
 

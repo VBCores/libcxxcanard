@@ -553,6 +553,7 @@ protected:
         AbstractCANProvider* provider,
         ProviderPtr::deleter_type provider_deleter = delete_provider
     );
+    void forget_response(const CanardRxTransfer& transfer);
     void detach_provider();
     void clear_callback_subscriptions();
 

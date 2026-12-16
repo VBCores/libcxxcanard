@@ -72,8 +72,12 @@ struct Context {
 
     void advance(Session& session) {
         auto& queue = session.queue;
-        if (queue.empty()) return;
+        if (queue.empty() && session.quarantine.empty()) return;
         const auto now = Clock::now();
+        for (auto it = session.quarantine.begin(); it != session.quarantine.end();) {
+            if (it->second <= now) it = session.quarantine.erase(it);
+            else ++it;
+        }
         for (auto it = queue.begin(); it != queue.end();) {
             auto& op = *it;
             if (op->status == RequestStatus::Pending && now >= op->deadline) {
@@ -86,8 +90,8 @@ struct Context {
             if (it == queue.begin() && session.active) {
                 if (op->status == RequestStatus::Timeout || op->status == RequestStatus::Cancelled) {
                     // A late response has no generation number. Keep this ID out of circulation.
-                    session.quarantine[*session.active] = std::max(now, op->deadline)
-                        + Timeout(CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC);
+                    const auto until = op->deadline + Timeout(CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC);
+                    if (until > now) session.quarantine[*session.active] = until;
                 }
                 session.active.reset();
             }
@@ -95,11 +99,9 @@ struct Context {
         }
         while (!queue.empty() && !session.active) {
             auto& op = queue.front();
-            auto blocked = session.quarantine.find(session.next);
-            if (blocked != session.quarantine.end() && blocked->second > now) {
+            if (session.quarantine.count(session.next)) {
                 finish(op, RequestStatus::Busy);
             } else {
-                if (blocked != session.quarantine.end()) session.quarantine.erase(blocked);
                 const auto id = session.next;
                 const auto remaining = std::chrono::ceil<Timeout>(op->deadline - Clock::now());
                 if (remaining.count() <= 0) {
@@ -121,6 +123,7 @@ struct Context {
         for (const auto& entry : sessions) {
             // A queued request may have a shorter timeout than the active one.
             for (const auto& op : entry.second.queue) deadline = std::min(deadline, op->deadline);
+            for (const auto& item : entry.second.quarantine) deadline = std::min(deadline, item.second);
         }
         return deadline;
     }
@@ -149,21 +152,6 @@ struct Context {
             }
             if (!worker) return;
         }
-    }
-
-    void receive(const void* response, const CanardTransferMetadata& meta) {
-        std::lock_guard lock(mutex);
-        if (stopped) return;
-        auto it = sessions.find({meta.port_id, meta.remote_node_id});
-        if (it == sessions.end() || it->second.active != meta.transfer_id) return;
-        auto& session = it->second;
-        auto& op = session.queue.front();
-        if (Clock::now() >= op->deadline) {
-            finish(op, RequestStatus::Timeout);
-        } else {
-            finish(op, op->receive(response) ? RequestStatus::Success : RequestStatus::InvalidResponse);
-        }
-        advance(session);
     }
 };
 }  // namespace cyphal_async_detail
@@ -266,6 +254,30 @@ class CyphalAsync : public CyphalInterface {
     template<class Request>
     inline static constexpr char type_id = 0;
 
+    void receive(const void* response, const CanardRxTransfer& transfer) {
+        std::lock_guard lock(context->mutex);
+        const auto& meta = transfer.metadata;
+        if (context->stopped) return;
+        auto it = context->sessions.find({meta.port_id, meta.remote_node_id});
+        if (it == context->sessions.end()) return;
+        auto& session = it->second;
+        if (session.active != meta.transfer_id) {
+            if (session.quarantine.erase(meta.transfer_id) && session.next == meta.transfer_id) {
+                forget_response(transfer);
+            }
+            return;
+        }
+        // Even when RX notices the timeout first, the response has already arrived.
+        session.active.reset();
+        auto& op = session.queue.front();
+        if (Clock::now() >= op->deadline) {
+            context->finish(op, RequestStatus::Timeout);
+        } else {
+            context->finish(op, op->receive(response) ? RequestStatus::Success : RequestStatus::InvalidResponse);
+        }
+        context->advance(session);
+    }
+
     template<class T, class Request, class Decode>
     CyphalFuture<T> submit(CanardNodeID node, CanardPortID port, const Request& request,
                            Timeout timeout, Decode decode) {
@@ -293,9 +305,7 @@ class CyphalAsync : public CyphalInterface {
                 return future;
             }
             subscribe<Response>(port, CanardTransferKindResponse,
-                [weak = std::weak_ptr(context)](const Response& msg, CanardRxTransfer* transfer) {
-                    if (auto state = weak.lock()) state->receive(&msg, transfer->metadata);
-                });
+                [this](const Response& msg, CanardRxTransfer* transfer) { receive(&msg, *transfer); });
             ports.emplace(port, &type_id<Request>);
         } else if (it->second != &type_id<Request>) {
             op.status = RequestStatus::InvalidArgument;

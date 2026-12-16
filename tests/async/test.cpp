@@ -146,6 +146,11 @@ int main() {
 
     auto delayed = async.call_service(9, 248, Echo{}, 20ms);
     client->process_canard_tx(); // Hold the answer on the server until after timeout.
+    unsigned callbacks = 0;
+    delayed.then([&](auto value, RequestStatus status) {
+        assert(!value && status == RequestStatus::Timeout);
+        ++callbacks;
+    });
     auto next = async.call_service(9, 248, req, 1s);
     assert(!client->has_unsent_frames());
     assert(delayed.wait_for(1ms) == std::future_status::timeout);
@@ -159,7 +164,59 @@ int main() {
         exchange();
         assert(f.get());
     }
+    auto round_trip = [&] {
+        auto f = async.call_service(9, 248, req, 300ms);
+        exchange();
+        auto r = f.get();
+        assert(r && r->pong.value.count == 150);
+    };
+    round_trip(); // Previously Busy despite the late response having arrived.
+    async.poll();
+    assert(callbacks == 1 && delayed.status() == RequestStatus::Timeout);
+
+    // RX can observe the deadline before the poller. Do not quarantine a received reply.
+    auto expired = async.call_service(9, 248, Echo{}, 10ms);
+    client->process_canard_tx();
+    std::this_thread::sleep_for(15ms);
+    server->process_canard_tx();
+    assert(expired.status() == RequestStatus::Timeout);
+    for (int i = 0; i < 32; ++i) round_trip();
+
+    // Expiration must also reclaim idle entries without a subsequent call.
+    cyphal_async_detail::Context state;
+    auto& idle = state.sessions[{101, 9}];
+    idle.quarantine[1] = std::chrono::steady_clock::now();
+    idle.quarantine[2] = std::chrono::steady_clock::now() + 1s;
+    state.dispatch(false);
+    assert(idle.quarantine.size() == 1 && idle.quarantine.count(2));
+    assert(state.next_deadline() == idle.quarantine.at(2));
+
+    // A genuinely lost response blocks reuse, then expires even when the FIFO is idle.
+    auto lost = async.call_service(9, 248, Echo{}, 10ms);
+    client->process_canard_tx();
+    server->clear_queue();
+    assert(!lost.get());
+    const auto lost_id = ids.back();
+    for (int i = 0; i < 31; ++i) round_trip();
     assert(async.call_service(9, 248, Echo{}, 1s).status() == RequestStatus::Busy);
+    assert(!client->has_unsent_frames());
+    std::this_thread::sleep_for(std::chrono::microseconds(CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC) + 10ms);
+    async.poll();
+    round_trip();
+    assert(ids.back() == lost_id);
+
+    // The delayed frame may be the last one received just before ID reuse.
+    auto cancelled = async.call_service(9, 248, Echo{}, 1s);
+    client->process_canard_tx();
+    server->clear_queue();
+    unsolicited.metadata.transfer_id = ids.back();
+    assert(cancelled.cancel());
+    for (int i = 0; i < 31; ++i) round_trip();
+    assert(async.call_service(9, 248, Echo{}, 1s).status() == RequestStatus::Busy);
+    server->send_response(&unrelated, &unsolicited);
+    server->process_canard_tx();
+    round_trip();
+    assert(cancelled.status() == RequestStatus::Cancelled);
 
     reg._mutable = true;
     auto verify = [&](auto value) {
