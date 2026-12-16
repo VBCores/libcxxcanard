@@ -70,7 +70,7 @@ struct UtilityConfig {
     /// process.
     explicit UtilityConfig(micros_64_type&& micros, error_handler_type&& handler) noexcept
         : micros_64(std::forward<micros_64_type>(micros)),
-          error_handler(std::forward<error_handler_type>(handler)){};
+          error_handler(std::forward<error_handler_type>(handler)) {}
 };
 // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 
@@ -100,7 +100,7 @@ protected:
     const UtilityConfig& utilities;
 
 public:
-    explicit AbstractAllocator(const UtilityConfig& utilities) : utilities(utilities){};
+    explicit AbstractAllocator(const UtilityConfig& utilities) : utilities(utilities) {}
 
     AbstractAllocator(const AbstractAllocator&) = delete;
     AbstractAllocator& operator=(const AbstractAllocator&) = delete;
@@ -150,7 +150,7 @@ public:
     // NOTE: <size> parameter required by the interface, but not used in this implementation
     // TODO: do something with size value?
     explicit SystemAllocator(size_t size, const UtilityConfig& utilities)
-        : AbstractAllocator(utilities){};
+        : AbstractAllocator(utilities) {}
     void* allocate(CanardInstance* ins, size_t amount) override;
     void free(CanardInstance* ins, void* pointer) override;
 };
@@ -226,7 +226,7 @@ protected:
     void accept_rx_frame(const CanardFrame& frame);
 
     AbstractCANProvider(size_t canard_mtu, size_t wire_mtu, const UtilityConfig& utilities)
-        : AbstractCANProvider(canard_mtu, wire_mtu, DEFAULT_QUEUE_SIZE, utilities){};
+        : AbstractCANProvider(canard_mtu, wire_mtu, DEFAULT_QUEUE_SIZE, utilities) {}
     AbstractCANProvider(
         size_t canard_mtu,
         size_t wire_mtu,
@@ -237,7 +237,7 @@ protected:
           WIRE_MTU(wire_mtu),
           queue(canardTxInit(queue_len, CANARD_MTU)),
           utilities(utilities),
-          allocator(nullptr, delete_allocator){};
+          allocator(nullptr, delete_allocator) {}
 
     template <class T>
     void setup(T* ptr, CanardNodeID node_id, AllocatorPtr::deleter_type allocator_deleter) {
@@ -342,7 +342,7 @@ public:
 private:
     FDCAN_HandleTypeDef* handler;
     G4CAN(Handler handler, size_t queue_len, const UtilityConfig& utilities)
-        : AbstractCANProvider(CANARD_MTU_CAN_FD, 72, queue_len, utilities), handler(handler){};
+        : AbstractCANProvider(CANARD_MTU_CAN_FD, 72, queue_len, utilities), handler(handler) {}
 
 public:
     template <class T, typename... Args>
@@ -557,7 +557,7 @@ public:
         AbstractCANProvider* provider,
         ProviderPtr::deleter_type provider_deleter = delete_provider
     )
-        : node_id(node_id), utilities(std::move(config)), provider(provider, provider_deleter){};
+        : node_id(node_id), utilities(std::move(config)), provider(provider, provider_deleter) {}
     virtual ~CyphalInterface();
 
     /// Construct the node in aligned caller-owned storage. Keep it alive until destruction.
@@ -790,6 +790,7 @@ std::shared_ptr<T> make_cyphal(Args&&... args) {
 }
 
 
+#include <exception>
 #include <functional>
 #include <type_traits>
 #include <utility>
@@ -866,7 +867,18 @@ public:
         callback(object, transfer);
     }
 
-    ~CyphalCallbackSubscription() override { interface.unsubscribe(port_id, kind); }
+    ~CyphalCallbackSubscription() override {
+#ifdef __cpp_exceptions
+        try {
+#endif
+            interface.unsubscribe(port_id, kind);
+#ifdef __cpp_exceptions
+        } catch (...) {
+            // A user error handler must not propagate an exception during teardown.
+            std::terminate();
+        }
+#endif
+    }
 };
 
 
@@ -1052,7 +1064,7 @@ public:
     // NOLINTBEGIN(modernize-pass-by-value)
     /// Listen for messages on the given subject.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id)
-        : AbstractSubscription(interface, port_id, CanardTransferKindMessage){};
+        : AbstractSubscription(interface, port_id, CanardTransferKindMessage) {}
     /// Listen for the specified transfer kind. Each port and kind accepts one subscription.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id, CanardTransferKind kind)
         : port_id(port_id), kind(kind), interface(interface) {

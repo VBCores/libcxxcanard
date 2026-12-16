@@ -1,10 +1,19 @@
+ifeq ($(shell uname -s),Darwin)
+LLVM := $(shell brew --prefix llvm@18)
+FORMAT ?= $(LLVM)/bin/clang-format
+TIDY ?= $(LLVM)/bin/clang-tidy
+# Match clang-tidy to its own libc++ and use the active macOS SDK for C headers.
+TIDY_FLAGS += --extra-arg=-nostdinc++ --extra-arg=-isystem$(LLVM)/include/c++/v1
+export SDKROOT ?= $(shell xcrun --show-sdk-path)
+endif
+
 FORMAT ?= clang-format-18
 TIDY ?= clang-tidy-18
 DSDL_DIR ?= $(if $(wildcard ../types/public_regulated_data_types),../types,../cyphal_types)
 SOURCES := $(shell find cyphal -type f \( -name '*.cpp' -o -name '*.c' \) | sort)
 HEADERS := $(shell find cyphal -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.tpp' \) | sort)
 PROJECT_FILES := $(SOURCES) $(HEADERS)
-TIDY_FLAGS := --config-file=.clang-tidy --warnings-as-errors='*' --header-filter='(^|/)cyphal/'
+TIDY_FLAGS += --config-file=.clang-tidy --warnings-as-errors='*' --header-filter='(^|/)cyphal/'
 SHELL = bash
 
 .ONESHELL:

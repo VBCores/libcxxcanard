@@ -33,7 +33,7 @@ public:
     // NOLINTBEGIN(modernize-pass-by-value)
     /// Listen for messages on the given subject.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id)
-        : AbstractSubscription(interface, port_id, CanardTransferKindMessage){};
+        : AbstractSubscription(interface, port_id, CanardTransferKindMessage) {}
     /// Listen for the specified transfer kind. Each port and kind accepts one subscription.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id, CanardTransferKind kind)
         : port_id(port_id), kind(kind), interface(interface) {

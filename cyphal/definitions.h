@@ -56,7 +56,7 @@ struct UtilityConfig {
     /// process.
     explicit UtilityConfig(micros_64_type&& micros, error_handler_type&& handler) noexcept
         : micros_64(std::forward<micros_64_type>(micros)),
-          error_handler(std::forward<error_handler_type>(handler)){};
+          error_handler(std::forward<error_handler_type>(handler)) {}
 };
 // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 

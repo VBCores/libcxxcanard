@@ -127,7 +127,7 @@ public:
         AbstractCANProvider* provider,
         ProviderPtr::deleter_type provider_deleter = delete_provider
     )
-        : node_id(node_id), utilities(std::move(config)), provider(provider, provider_deleter){};
+        : node_id(node_id), utilities(std::move(config)), provider(provider, provider_deleter) {}
     virtual ~CyphalInterface();
 
     /// Construct the node in aligned caller-owned storage. Keep it alive until destruction.

@@ -14,7 +14,7 @@ public:
 private:
     FDCAN_HandleTypeDef* handler;
     G4CAN(Handler handler, size_t queue_len, const UtilityConfig& utilities)
-        : AbstractCANProvider(CANARD_MTU_CAN_FD, 72, queue_len, utilities), handler(handler){};
+        : AbstractCANProvider(CANARD_MTU_CAN_FD, 72, queue_len, utilities), handler(handler) {}
 
 public:
     template <class T, typename... Args>

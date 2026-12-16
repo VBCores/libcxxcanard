@@ -66,7 +66,7 @@ protected:
     void accept_rx_frame(const CanardFrame& frame);
 
     AbstractCANProvider(size_t canard_mtu, size_t wire_mtu, const UtilityConfig& utilities)
-        : AbstractCANProvider(canard_mtu, wire_mtu, DEFAULT_QUEUE_SIZE, utilities){};
+        : AbstractCANProvider(canard_mtu, wire_mtu, DEFAULT_QUEUE_SIZE, utilities) {}
     AbstractCANProvider(
         size_t canard_mtu,
         size_t wire_mtu,
@@ -77,7 +77,7 @@ protected:
           WIRE_MTU(wire_mtu),
           queue(canardTxInit(queue_len, CANARD_MTU)),
           utilities(utilities),
-          allocator(nullptr, delete_allocator){};
+          allocator(nullptr, delete_allocator) {}
 
     template <class T>
     void setup(T* ptr, CanardNodeID node_id, AllocatorPtr::deleter_type allocator_deleter) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <exception>
 #include <functional>
 #include <type_traits>
 #include <utility>
@@ -77,5 +78,16 @@ public:
         callback(object, transfer);
     }
 
-    ~CyphalCallbackSubscription() override { interface.unsubscribe(port_id, kind); }
+    ~CyphalCallbackSubscription() override {
+#ifdef __cpp_exceptions
+        try {
+#endif
+            interface.unsubscribe(port_id, kind);
+#ifdef __cpp_exceptions
+        } catch (...) {
+            // A user error handler must not propagate an exception during teardown.
+            std::terminate();
+        }
+#endif
+    }
 };
