@@ -16,11 +16,13 @@
 class LinuxCAN : public AbstractCANProvider {
 public:
     using Handler = const std::string&;
+    ~LinuxCAN() override;
 
 private:
     std::mutex canard_mutex;
     int socketcan_handler;
     pollfd can_pollfd;
+    void receive(bool all, int timeout_ms);
     LinuxCAN(Handler can_interface, size_t queue_len, const UtilityConfig& utilities);
 protected:
     void lock_canard() override;
@@ -75,6 +77,7 @@ public:
     uint32_t len_to_dlc(size_t len) override;
     size_t dlc_to_len(uint32_t dlc) override;
     void can_loop(bool no_tx=false) override;
+    void can_loop_for(int timeout_ms) override;
     void process_canard_rx(bool all=true) override;
     bool read_frame(CanardFrame* frame, void* data) override;
     int write_frame(const CanardTxQueueItem* ti) override;

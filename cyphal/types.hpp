@@ -22,3 +22,7 @@ struct CyphalTypeTraits {
         CyphalAlwaysFalse<T>::value,
         "Missing CyphalTypeTraits<T>. Include the generated C++ traits header for this DSDL type.");
 };
+
+// Specialized by the Nunavut service template for request types only.
+template <typename Request>
+struct CyphalServiceTraits;

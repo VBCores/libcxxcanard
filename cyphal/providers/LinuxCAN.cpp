@@ -1,6 +1,7 @@
 #include "LinuxCAN.h"
 #ifdef __linux__
 #include <fcntl.h>
+#include <unistd.h>
 #include <linux/can.h>
 #include <linux/can/raw.h>
 #include <net/if.h>
@@ -56,6 +57,10 @@ LinuxCAN::LinuxCAN(
     can_pollfd.events = POLLIN;
 }
 
+LinuxCAN::~LinuxCAN() {
+    close(socketcan_handler);
+}
+
 void LinuxCAN::lock_canard() {
     canard_mutex.lock();
 }
@@ -78,11 +83,20 @@ void LinuxCAN::can_loop(bool no_tx) {
     if (!no_tx) process_canard_tx();
 }
 
+void LinuxCAN::can_loop_for(int timeout_ms) {
+    receive(true, timeout_ms);
+    process_canard_tx();
+}
+
 void LinuxCAN::process_canard_rx(bool all) {
+    receive(all, 50);
+}
+
+void LinuxCAN::receive(bool all, int timeout_ms) {
     CanardFrame frame;
     struct canfd_frame raw_frame {};
 
-    int status = poll(&can_pollfd, 1, 50);
+    int status = poll(&can_pollfd, 1, timeout_ms);
     if (status == -1) {
         utilities.error_handler();
     }

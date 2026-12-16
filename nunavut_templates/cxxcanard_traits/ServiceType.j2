@@ -9,3 +9,11 @@
 {{ generate_traits(T.request_type) }}
 
 {{ generate_traits(T.response_type) }}
+
+template <>
+struct CyphalServiceTraits<{{ T.request_type | full_reference_name }}> {
+    using Response = {{ T.response_type | full_reference_name }};
+{% if T.has_fixed_port_id %}
+    static constexpr uint16_t port_id = {{ T.fixed_port_id }}U;
+{% endif %}
+};

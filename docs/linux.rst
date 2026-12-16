@@ -52,6 +52,13 @@ transfers are flushed from the TX thread. The interface destructor stops the
 threads; call ``stop_all_threads()`` explicitly when a deterministic shutdown
 point is useful.
 
+With ``CyphalAsync``, ``loop()`` also dispatches asynchronous completions.
+On Linux, ``start_threads()`` starts a third worker for continuations and
+deadlines. To dispatch on your own event loop, use
+``start_threads(50, AsyncDispatch::Manual)`` and call ``poll()`` there.
+Ordinary subscriptions still run on RX. Stop the workers from the owning
+thread before switching modes.
+
 Ping-pong example
 -----------------
 

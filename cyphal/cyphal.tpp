@@ -10,27 +10,23 @@ inline void CyphalInterface::send(
     CanardNodeID to_node_id,
     uint64_t timeout_delta
 ) const {
+    const CanardTransferMetadata metadata{priority, transfer_kind, port, to_node_id, *transfer_id};
+    check_push(enqueue_transfer(obj, metadata, timeout_delta), metadata);
+    (*transfer_id)++;
+}
+
+template <typename CyphalPayload>
+inline int32_t CyphalInterface::enqueue_transfer(
+    const CyphalPayload* obj, const CanardTransferMetadata& metadata, uint64_t timeout_delta
+) const {
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
     uint8_t buffer[TypeInfo::buffer_size];
     size_t cyphal_buf_size = TypeInfo::buffer_size;
     if (TypeInfo::serializer(obj, buffer, &cyphal_buf_size) < 0) {
-        utilities.error_handler();
+        return -CANARD_ERROR_INVALID_ARGUMENT;
     }
 
-    const CanardTransferMetadata cyphal_transfer_metadata = {
-        priority,
-        transfer_kind,
-        port,
-        to_node_id,
-        *transfer_id
-    };
-    push(
-        utilities.micros_64() + timeout_delta,
-        &cyphal_transfer_metadata,
-        cyphal_buf_size,
-        buffer
-    );
-    (*transfer_id)++;
+    return enqueue(metadata, cyphal_buf_size, buffer, utilities.micros_64() + timeout_delta);
 }
 
 template <typename ObjType>
@@ -58,13 +54,6 @@ inline void CyphalInterface::send_response(
     CanardRxTransfer* transfer,
     uint64_t timeout_delta
 ) const {
-    using TypeInfo = CyphalTypeTraits<ObjType>;
-    uint8_t buffer[TypeInfo::buffer_size];
-    size_t cyphal_buf_size = TypeInfo::buffer_size;
-    if (TypeInfo::serializer(obj, buffer, &cyphal_buf_size) < 0) {
-        utilities.error_handler();
-    }
-
     const CanardTransferMetadata cyphal_transfer_metadata = {
         transfer->metadata.priority,
         CanardTransferKindResponse,
@@ -72,12 +61,7 @@ inline void CyphalInterface::send_response(
         transfer->metadata.remote_node_id,
         transfer->metadata.transfer_id
     };
-    push(
-        utilities.micros_64() + timeout_delta,
-        &cyphal_transfer_metadata,
-        cyphal_buf_size,
-        buffer
-    );
+    check_push(enqueue_transfer(obj, cyphal_transfer_metadata, timeout_delta), cyphal_transfer_metadata);
 }
 
 template <typename ObjType>
@@ -119,14 +103,13 @@ inline void CyphalInterface::subscribe(
     CanardRxSubscription* subscription
 ) {
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
-    if (canardRxSubscribe(
-            (CanardInstance* const)&provider->canard,
-            kind,
-            port_id,
-            TypeInfo::extent,
-            CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC,
-            subscription
-        ) != 1) {
+    provider->lock_canard();
+    const auto result = canardRxSubscribe(
+        &provider->canard, kind, port_id, TypeInfo::extent,
+        CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC, subscription
+    );
+    provider->unlock_canard();
+    if (result != 1) {
         utilities.error_handler();
     }
 }

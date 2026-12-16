@@ -281,6 +281,10 @@ public:
     virtual uint32_t len_to_dlc(size_t len) = 0;
     virtual size_t dlc_to_len(uint32_t dlc) = 0;
     virtual void can_loop(bool no_tx=false) = 0;
+#ifdef __linux__
+    // Providers with a blocking RX wait can honor a shorter application deadline.
+    virtual void can_loop_for(int /*timeout_ms*/) { can_loop(); }
+#endif
     virtual void process_canard_rx(bool all=true) = 0;
     virtual void update_fdcan_status() {}
     virtual bool read_frame(CanardFrame*, void* data) = 0;
@@ -438,6 +442,10 @@ struct CyphalTypeTraits {
         "Missing CyphalTypeTraits<T>. Include the generated C++ traits header for this DSDL type.");
 };
 
+// Specialized by the Nunavut service template for request types only.
+template <typename Request>
+struct CyphalServiceTraits;
+
 #include <memory>
 #include <thread>
 #include <unistd.h>
@@ -473,12 +481,74 @@ private:
 #ifdef __linux__
     std::thread rx_thread;
     std::thread tx_thread;
-    std::atomic<bool> threads_terminate_flag;
-    std::atomic<bool> is_rx_terminated;
-    std::atomic<bool> is_tx_terminated;
+    std::atomic<bool> threads_terminate_flag{false};
 #endif
 
+    int32_t enqueue(const CanardTransferMetadata& metadata, size_t size, const void* payload,
+                    CanardMicrosecond deadline) const;
+    void check_push(int32_t result, const CanardTransferMetadata& metadata) const;
+    template <typename T>
+    int32_t enqueue_transfer(const T* obj, const CanardTransferMetadata& metadata, uint64_t timeout_delta) const;
+
 protected:
+    template <class Interface, typename Provider, class Allocator, class... Args>
+    static Interface* create_bss_impl(
+        std::byte* buffer,
+        CanardNodeID node_id,
+        typename Provider::Handler handler,
+        size_t queue_len,
+        const UtilityConfig& config,
+        Args&&... args
+    ) {
+        std::byte** inout_buffer = &buffer;
+        AbstractCANProvider* provider = Provider::template create_bss<Allocator>(
+            inout_buffer,
+            handler,
+            node_id,
+            queue_len,
+            config,
+            std::forward<Args>(args)...
+        );
+
+        std::byte* interface_ptr = *inout_buffer;
+        // NOLINTBEGIN(cppcoreguidelines-owning-memory)
+        auto interface = new (interface_ptr) Interface(
+            node_id,
+            config,
+            provider,
+            destroy_provider<Provider>
+        );
+        // NOLINTEND(cppcoreguidelines-owning-memory)
+
+        return interface;
+    }
+
+    template <class Interface, typename Provider, class Allocator, class... Args>
+    static std::shared_ptr<Interface> create_heap_impl(
+        CanardNodeID node_id,
+        typename Provider::Handler handler,
+        size_t queue_len,
+        Args&&... args,
+        const UtilityConfig& config
+    ) {
+        auto interface = std::shared_ptr<Interface>(
+            new Interface(node_id, config, nullptr)
+        );
+        AbstractCANProvider* provider = Provider::template create_heap<Allocator>(
+            handler,
+            node_id,
+            queue_len,
+            std::forward<Args>(args)...,
+            interface->get_utilities()
+        );
+        interface->attach_provider(provider);
+
+        return interface;
+    }
+
+#ifdef __linux__
+    void loop_for(int timeout_ms) { provider->can_loop_for(timeout_ms); }
+#endif
     void attach_provider(
         AbstractCANProvider* provider,
         ProviderPtr::deleter_type provider_deleter = delete_provider
@@ -498,9 +568,6 @@ public:
         ProviderPtr::deleter_type provider_deleter = delete_provider
     )
         : node_id(node_id), utilities(config), provider(provider, provider_deleter)
-#ifdef __linux__
-        , threads_terminate_flag(false), is_rx_terminated(true), is_tx_terminated(true)
-#endif
         {};
     virtual ~CyphalInterface();
 
@@ -523,27 +590,8 @@ public:
         const UtilityConfig& config,
         Args&&... args
     ) {
-        std::byte** inout_buffer = &buffer;
-        AbstractCANProvider* provider = Provider::template create_bss<Allocator>(
-            inout_buffer,
-            handler,
-            node_id,
-            queue_len,
-            config,
-            std::forward<Args>(args)...
-        );
-
-        std::byte* interface_ptr = *inout_buffer;
-        // NOLINTBEGIN(cppcoreguidelines-owning-memory)
-        auto interface = new (interface_ptr) CyphalInterface(
-            node_id,
-            config,
-            provider,
-            destroy_provider<Provider>
-        );
-        // NOLINTEND(cppcoreguidelines-owning-memory)
-
-        return interface;
+        return create_bss_impl<CyphalInterface, Provider, Allocator, Args...>(
+            buffer, node_id, handler, queue_len, config, std::forward<Args>(args)...);
     }
     /**
      * Инициализировать CyphalInterface на куче. Гораздо удобнее чем .bss, выделяет память только на старте программы и столько же сколько и `create_bss`,
@@ -563,19 +611,8 @@ public:
         Args&&... args,
         const UtilityConfig& config
     ) {
-        auto interface = std::shared_ptr<CyphalInterface>(
-            new CyphalInterface(node_id, config, nullptr)
-        );
-        AbstractCANProvider* provider = Provider::template create_heap<Allocator>(
-            handler,
-            node_id,
-            queue_len,
-            std::forward<Args>(args)...,
-            interface->get_utilities()
-        );
-        interface->attach_provider(provider);
-
-        return interface;
+        return create_heap_impl<CyphalInterface, Provider, Allocator, Args...>(
+            node_id, handler, queue_len, std::forward<Args>(args)..., config);
     }
 
     const UtilityConfig& get_utilities() const {
@@ -644,10 +681,10 @@ public:
     * }
     * ```
     */
-    void loop();
+    virtual void loop();
 #ifdef __linux__
-    void start_threads(uint64_t tx_delay_micros = 50);
-    void stop_all_threads();
+    virtual void start_threads(uint64_t tx_delay_micros = 50);
+    virtual void stop_all_threads();
 #endif
 
     void push(
@@ -656,6 +693,7 @@ public:
         size_t payload_size,
         const void* payload
     ) const;
+    bool has_subscription(CanardPortID port_id, CanardTransferKind kind) const;
     void unsubscribe(CanardPortID port_id, CanardTransferKind kind);
     // TEMPLATES
     template <typename CyphalPayload>
@@ -732,6 +770,18 @@ public:
         uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS,
         CanardPriority priority = CanardPriorityNominal
     ) const;
+
+    /// True only if the entire request was enqueued. Failure does not consume an ID.
+    template <typename T>
+    bool try_send_request(const T* obj, CanardPortID port, CanardTransferID* transfer_id,
+                          CanardNodeID target, uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS,
+                          CanardPriority priority = CanardPriorityNominal) const {
+        const CanardTransferMetadata metadata{priority, CanardTransferKindRequest, port, target, *transfer_id};
+        if (enqueue_transfer(obj, metadata, timeout_delta) <= 0) return false;
+        *transfer_id = (*transfer_id + 1U) & CANARD_TRANSFER_ID_MAX;
+        return true;
+    }
+
     template <typename CyphalPayload>
     inline void deserialize_transfer(CyphalPayload* obj, CanardRxTransfer* transfer)
         const;
@@ -838,27 +888,23 @@ inline void CyphalInterface::send(
     CanardNodeID to_node_id,
     uint64_t timeout_delta
 ) const {
+    const CanardTransferMetadata metadata{priority, transfer_kind, port, to_node_id, *transfer_id};
+    check_push(enqueue_transfer(obj, metadata, timeout_delta), metadata);
+    (*transfer_id)++;
+}
+
+template <typename CyphalPayload>
+inline int32_t CyphalInterface::enqueue_transfer(
+    const CyphalPayload* obj, const CanardTransferMetadata& metadata, uint64_t timeout_delta
+) const {
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
     uint8_t buffer[TypeInfo::buffer_size];
     size_t cyphal_buf_size = TypeInfo::buffer_size;
     if (TypeInfo::serializer(obj, buffer, &cyphal_buf_size) < 0) {
-        utilities.error_handler();
+        return -CANARD_ERROR_INVALID_ARGUMENT;
     }
 
-    const CanardTransferMetadata cyphal_transfer_metadata = {
-        priority,
-        transfer_kind,
-        port,
-        to_node_id,
-        *transfer_id
-    };
-    push(
-        utilities.micros_64() + timeout_delta,
-        &cyphal_transfer_metadata,
-        cyphal_buf_size,
-        buffer
-    );
-    (*transfer_id)++;
+    return enqueue(metadata, cyphal_buf_size, buffer, utilities.micros_64() + timeout_delta);
 }
 
 template <typename ObjType>
@@ -886,13 +932,6 @@ inline void CyphalInterface::send_response(
     CanardRxTransfer* transfer,
     uint64_t timeout_delta
 ) const {
-    using TypeInfo = CyphalTypeTraits<ObjType>;
-    uint8_t buffer[TypeInfo::buffer_size];
-    size_t cyphal_buf_size = TypeInfo::buffer_size;
-    if (TypeInfo::serializer(obj, buffer, &cyphal_buf_size) < 0) {
-        utilities.error_handler();
-    }
-
     const CanardTransferMetadata cyphal_transfer_metadata = {
         transfer->metadata.priority,
         CanardTransferKindResponse,
@@ -900,12 +939,7 @@ inline void CyphalInterface::send_response(
         transfer->metadata.remote_node_id,
         transfer->metadata.transfer_id
     };
-    push(
-        utilities.micros_64() + timeout_delta,
-        &cyphal_transfer_metadata,
-        cyphal_buf_size,
-        buffer
-    );
+    check_push(enqueue_transfer(obj, cyphal_transfer_metadata, timeout_delta), cyphal_transfer_metadata);
 }
 
 template <typename ObjType>
@@ -947,14 +981,13 @@ inline void CyphalInterface::subscribe(
     CanardRxSubscription* subscription
 ) {
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
-    if (canardRxSubscribe(
-            (CanardInstance* const)&provider->canard,
-            kind,
-            port_id,
-            TypeInfo::extent,
-            CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC,
-            subscription
-        ) != 1) {
+    provider->lock_canard();
+    const auto result = canardRxSubscribe(
+        &provider->canard, kind, port_id, TypeInfo::extent,
+        CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC, subscription
+    );
+    provider->unlock_canard();
+    if (result != 1) {
         utilities.error_handler();
     }
 }

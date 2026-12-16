@@ -110,6 +110,10 @@ public:
     virtual uint32_t len_to_dlc(size_t len) = 0;
     virtual size_t dlc_to_len(uint32_t dlc) = 0;
     virtual void can_loop(bool no_tx=false) = 0;
+#ifdef __linux__
+    // Providers with a blocking RX wait can honor a shorter application deadline.
+    virtual void can_loop_for(int /*timeout_ms*/) { can_loop(); }
+#endif
     virtual void process_canard_rx(bool all=true) = 0;
     virtual void update_fdcan_status() {}
     virtual bool read_frame(CanardFrame*, void* data) = 0;

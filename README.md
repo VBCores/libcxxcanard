@@ -201,7 +201,6 @@ void on_echo_request(const EchoRequest& request, CanardRxTransfer* transfer) {
 - [Linux examples](examples/Linux/README.md): SocketCAN peers that talk to the Arduino sketches.
 - [STM32 HAL examples](examples/STM32HAL/README.md): placeholder for direct HAL projects.
 
-
 ## Bounded transport servicing
 
 The provider exposes these servicing operations. `CyphalInterface` forwards
@@ -219,20 +218,137 @@ For a bounded main-loop pass, call RX with `false`, perform application reportin
 call TX with `false`, then update provider status. One RX frame may complete a
 transfer and run its handler; frame count does not bound the handler's duration.
 
-### Shared allocator arena
+## Experimental async API
 
-An external operation may reuse an O1Allocator arena through this lifecycle:
+Include [cyphal/async_api.hpp](cyphal/async_api.hpp). The extension uses the C++17 standard library and **dynamic memory**. **It is excluded from the Arduino package.**
 
-1. Stop transport processing and hardware access to the arena.
-2. Call `halt()` to release all TX/RX allocations and receive sessions.
-   Subscription descriptors, listeners and node configuration remain registered.
-3. Give the external operation exclusive use of the arena.
-4. Call `reset()` to restore the allocator in the returned arena,
-   discard pending hardware frames, and resume transport.
+```cpp
+#include <cyphal/async_api.hpp>
+#include <cyphal/providers/LinuxCAN.h>
+#include <cyphal/allocators/o1/o1_allocator.h>
+using namespace std::chrono_literals;
 
-Subscription descriptors and listeners must be stored outside the reused arena.
-No callback or transport thread may access the allocator between `halt()` and
-`reset()`. `halt()` releases allocations while the allocator is valid; `reset()`
-reinitializes the returned arena without inspecting or freeing its overwritten contents.
-O1Allocator resets in the supplied memory without allocating an arena or
-subscription objects.
+auto bus = CyphalAsync::create_heap<LinuxCAN, O1Allocator>(33, "vcan0", 256, DEFAULT_CONFIG);
+bus->start_threads();
+
+auto write = bus->write_register(9, "motor.gain", 1.25f, 100ms);
+
+bus->read_register<float>(9, "motor.gain", 100ms).then(
+    [](auto value, RequestStatus status) {
+        if (value) {
+            // do something with value
+        }
+        else {
+            // process error
+        }
+    });
+```
+
+`CyphalAsync` derives from `CyphalInterface`. Choose one mode. The two modes with background threads are available on Linux.
+
+| Mode | What to call | Where continuations run |
+| --- | --- | --- |
+| Manual | Call `bus->loop()` in a loop | On the calling thread after RX and TX |
+| Automatic | Call `bus->start_threads()` once | On a dedicated thread |
+| External event loop (e.g. ROS) | Call `bus->start_threads(50, AsyncDispatch::Manual)` once, then call `bus->poll()` regularly | On the thread calling `poll()` |
+
+The first argument of `start_threads` sets the TX delay in microseconds. Start and stop the workers from the same control thread. Calling `stop_all_threads()` from that thread waits for the workers to finish. You can then change modes. Deadlines continue to run while the workers are stopped.
+
+Use `bus->call_service(node, port, request, timeout)` for a service request. If the DSDL defines a fixed port, you can omit the port argument. The generator determines the response type automatically. To access the `_mutable` and `persistent` flags, pass a `RegisterAccessRequest` to `call_service()`. The `read_register` and `write_register` methods return the actual register value and support `bool`, `float`, `int32_t`, `uint32_t` and `std::string`.
+
+`future.get()` waits until the request deadline and returns `std::optional<T>`. `wait_for()` limits the time spent waiting. You can also use `ready()`, `status()` and `cancel()`. In manual mode, call `bus->loop()` until the result is ready. Blocking that thread in `get()` prevents it from sending the request and receiving the response.
+
+Each request supports one `.then()` callback or, with C++20, `co_await`. The callback receives a value in `std::optional` and optionally a status. Prevent concurrent destruction and resumption of a coroutine. For example, stop the dispatcher before destroying a suspended coroutine. The application defines the task type and manages its lifetime.
+
+You can submit up to 32 requests per (port, node) pair. They run in order, and queue time counts toward the timeout. **Cancellation cannot recall a request already sent.** If a write times out, read the register before retrying.
+
+`Busy` indicates a reserved port, a full queue or a temporarily unavailable transfer ID. `TransportError` indicates a serialization or TX enqueue failure. Destroying the client marks pending requests as `Cancelled` and discards undispatched callbacks. To run those callbacks, call `cancel()` and let the dispatcher process the cancellation before destroying the client.
+
+<details>
+<summary>More examples</summary>
+
+Each example starts with a fresh `bus` created with `create_heap` as shown above. The example selects the mode.
+
+**Echo in manual mode**
+
+Include `<voltbro/echo/echo_service_1_0.hpp>`. The service on node 9 uses port 101. Each `loop()` call services both the transport and asynchronous requests.
+
+```cpp
+voltbro_echo_echo_service_Request_1_0 request{};
+std::memcpy(request.ping.value.elements, "ping", 4);
+request.ping.value.count = 4;
+
+auto echo = bus->call_service(9, 101, request, 100ms);
+while (!echo.ready()) {
+    bus->loop();
+}
+if (auto reply = echo.get()) {
+    std::string pong(reinterpret_cast<const char*>(reply->pong.value.elements),
+                     reply->pong.value.count);
+}
+```
+
+**Limiting the wait and cancelling a request**
+
+The request may still be pending after 20 ms. Cancel it explicitly if you no longer need the result. `cancel()` returns `false` if the request has already finished.
+
+```cpp
+bus->start_threads();
+auto gain = bus->read_register<float>(9, "motor.gain", 100ms);
+if (gain.wait_for(20ms) == std::future_status::timeout) {
+    gain.cancel();
+}
+auto status = gain.status();
+auto value = gain.get();
+```
+
+**Reading register flags**
+
+An empty `value` requests a read. The DSDL defines port 384 for `uavcan.register.Access`. A missing register produces a response with an empty value variant.
+
+```cpp
+bus->start_threads();
+RegisterAccessRequest request{};
+constexpr char name[] = "motor.gain";
+request.name.name.count = sizeof(name) - 1;
+std::memcpy(request.name.name.elements, name, request.name.name.count);
+
+auto access = bus->call_service(9, request, 100ms);
+if (auto reply = access.get(); reply && reply->value._tag_ != REGISTER_EMPTY_TAG) {
+    bool writable = reply->_mutable;
+    bool persistent = reply->persistent;
+}
+```
+
+**Dispatching from an external event loop**
+
+RX and TX run in the background. Invoke `on_tick` from an application timer. The callback runs on the same thread as `on_tick`.
+
+```cpp
+bus->start_threads(50, AsyncDispatch::Manual);
+bus->read_register<bool>(9, "motor.enabled", 100ms).then(
+    [](std::optional<bool> enabled, RequestStatus status) {
+        if (enabled.has_value()) {
+            // *enabled can be false.
+        }
+    });
+auto on_tick = [bus] { bus->poll(); };
+```
+
+**Sequential requests with co_await (C++20)**
+
+Call `bus->start_threads()` before invoking the function. This example uses the `Task` type from the [test](tests/async/test.cpp). Keep the returned object alive until the coroutine finishes. The second request runs only if the read succeeds.
+
+```cpp
+Task update_gain(CyphalAsync& bus) {
+    auto gain = co_await bus.read_register<float>(9, "motor.gain", 100ms);
+    if (!gain) co_return;
+
+    auto actual = co_await bus.write_register(9, "motor.gain", *gain + 0.1f, 100ms);
+    if (actual) {
+        // *actual is the value returned by the node.
+    }
+}
+```
+
+</details>

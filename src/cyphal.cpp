@@ -422,6 +422,7 @@ HAL_StatusTypeDef apply_filter(uint32_t filter_index, G4CAN::Handler hfdcan, con
 
 #ifdef __linux__
 #include <iostream>
+#include <stdexcept>
 #endif
 
 void CyphalInterface::push(
@@ -430,19 +431,22 @@ void CyphalInterface::push(
     const size_t payload_size,
     const void* const payload
 ) const {
+    check_push(enqueue(*metadata, payload_size, payload, tx_deadline_usec), *metadata);
+}
+
+int32_t CyphalInterface::enqueue(const CanardTransferMetadata& metadata, size_t size, const void* payload,
+                                 CanardMicrosecond deadline) const {
     provider->lock_canard();
-    int32_t push_state = canardTxPush(
-        &provider->queue,
-        &provider->canard,
-        tx_deadline_usec,
-        metadata,
-        payload_size,
-        payload
-    );
+    const auto result = canardTxPush(&provider->queue, &provider->canard, deadline, &metadata, size, payload);
+    provider->unlock_canard();
+    return result;
+}
+
+void CyphalInterface::check_push(int32_t push_state, const CanardTransferMetadata& metadata) const {
     if (push_state == -CANARD_ERROR_OUT_OF_MEMORY) {
 #ifdef __linux__
-        std::cerr << "[Error: OOM] Tried to send to port: " << metadata->port_id
-                  << ", node: " << +metadata->remote_node_id << std::endl;
+        std::cerr << "[Error: OOM] Tried to send to port: " << metadata.port_id
+                  << ", node: " << +metadata.remote_node_id << std::endl;
 #else
         utilities.error_handler();
 #endif
@@ -451,7 +455,19 @@ void CyphalInterface::push(
     if (push_state < 0) {
         utilities.error_handler();
     }
+}
+
+bool CyphalInterface::has_subscription(CanardPortID port_id, CanardTransferKind kind) const {
+    if (static_cast<size_t>(kind) >= CANARD_NUM_TRANSFER_KINDS) return false;
+    provider->lock_canard();
+    auto* node = provider->canard.rx_subscriptions[kind];
+    while (node) {
+        const auto current = reinterpret_cast<CanardRxSubscription*>(node)->port_id;
+        if (current == port_id) break;
+        node = node->lr[port_id > current];
+    }
     provider->unlock_canard();
+    return node != nullptr;
 }
 
 void CyphalInterface::unsubscribe(CanardPortID port_id, CanardTransferKind kind) {
@@ -518,46 +534,42 @@ void CyphalInterface::clear_callback_subscriptions() {
 
 #ifdef __linux__
 void CyphalInterface::start_threads(uint64_t tx_delay_micros) {
+    if (rx_thread.joinable() || tx_thread.joinable()) {
+        throw std::logic_error("Cyphal threads already started");
+    }
     threads_terminate_flag.store(false);
-    is_rx_terminated.store(false);
-    is_tx_terminated.store(false);
-
-    rx_thread = std::thread([=]() {
-        std::cout << "Started RX thread" << std::endl;
-        while(!threads_terminate_flag.load()) {
-            this->provider->can_loop(true);  // no_tx=true
-        }
-        std::cout << "Finished RX thread" << std::endl;
-        is_rx_terminated.store(true);
+    rx_thread = std::thread([this] {
+        while (!threads_terminate_flag.load()) provider->can_loop(true);
     });
-    tx_thread = std::thread([=]() {
-        std::cout << "Started TX thread" << std::endl;
-        while(!threads_terminate_flag.load()) {
-            this->provider->process_canard_tx();
-            usleep(tx_delay_micros);
-        }
-        std::cout << "Finished TX thread" << std::endl;
-        is_tx_terminated.store(true);
-    });
-
-    rx_thread.detach();
-    tx_thread.detach();
+    try {
+        tx_thread = std::thread([this, tx_delay_micros] {
+            while (!threads_terminate_flag.load()) {
+                provider->process_canard_tx();
+                usleep(tx_delay_micros);
+            }
+        });
+    } catch (...) {
+        CyphalInterface::stop_all_threads();
+        throw;
+    }
 }
 
 void CyphalInterface::stop_all_threads() {
     threads_terminate_flag.store(true);
+    // A worker can request shutdown. The owner joins it before teardown.
+    const auto self = std::this_thread::get_id();
+    if (self == rx_thread.get_id() || self == tx_thread.get_id()) return;
+    if (rx_thread.joinable()) rx_thread.join();
+    if (tx_thread.joinable()) tx_thread.join();
 }
 #endif
 
 CyphalInterface::~CyphalInterface() {
 #ifdef __linux__
     stop_all_threads();
-    while (!is_rx_terminated.load()) {}
-    std::cout << "Waited for RX thread" << std::endl;
-    while (!is_tx_terminated.load()) {}
-    std::cout << "Waited for TX thread" << std::endl;
 #endif
     clear_callback_subscriptions();
+    if (provider) provider->clear_queue();
 }
 #if (defined(STM32G) || defined(STM32G4) || defined(STM32G0))
 
