@@ -1,53 +1,33 @@
 Installation
 ============
 
-Repository layout
------------------
+Linux
+-----
 
-``libcxxcanard`` is intended to be used as a source dependency. A typical CMake
-project layout looks like this:
+You need CMake 3.15 or later, a C++17 compiler and either ``nnvg``
+or ``uv``. If you use ``uv``, allow network access on the first build.
+The examples use the public Cyphal types and Voltbro Echo.
 
-.. code-block:: text
+.. code-block:: bash
 
-   my_project/
-       CMakeLists.txt
-       main.cpp
-       libcxxcanard/
-       cyphal_types/
-           public_regulated_data_types/
-           my_vendor_types/
-           cyphal_types.cmake
+   git clone https://github.com/VBCores/libcxxcanard.git
+   git clone https://github.com/OpenCyphal/public_regulated_data_types.git cyphal_types/public_regulated_data_types
+   git clone https://github.com/voltbro/cyphal-types.git cyphal_types/voltbro
+   cd libcxxcanard
+   cmake -S examples/Linux -B build/linux -DDSDL_DIR="$PWD/../cyphal_types"
+   cmake --build build/linux -j
 
-The ``cyphal_types.cmake`` helper can be copied from
-``libcxxcanard/examples/cyphal_types.cmake``. It does not need local Nunavut
-``.j2`` templates. The C++ traits templates are shipped with ``libcxxcanard``
-under ``nunavut_templates/`` and are discovered after
-``add_subdirectory(libcxxcanard)``.
+If you already have the types, point ``DSDL_DIR`` at their parent
+directory. The example expects ``public_regulated_data_types/uavcan/``
+and ``voltbro/voltbro/`` inside that directory.
 
-Required tools
---------------
+Continue with :doc:`linux`. For a standalone application, see :doc:`dsdl`.
 
-For Linux/CMake projects:
+STM32 Arduino
+-------------
 
-* CMake 3.15 or newer.
-* A C++17 compiler.
-* ``libcxxcanard/libs/libcanard`` and ``libcxxcanard/libs/o1heap`` from this
-  repository.
-* ``nnvg`` or ``uv``. If ``nnvg`` is not installed, the helper runs Nunavut via
-  ``uv run --with nunavut==... python -m nunavut``.
-* DSDL type repositories, at least OpenCyphal public regulated data types.
-
-For STM32 Arduino projects:
-
-* Arduino CLI or Arduino IDE.
-* STM32duino board package.
-* ``libcxxcanard`` installed into the Arduino libraries directory.
-* A generated/packed ``src/`` directory. This repository keeps ``src/`` as the
-  Arduino-facing library layout.
-
-For documentation builds:
-
-* Doxygen.
-* Sphinx.
-* ``breathe`` and ``sphinx_rtd_theme`` from ``docs/requirements.txt``.
-
+Install the STM32duino board package and ``VBCoreG4_arduino_system``
+for the VBCore G4 sketches. In Arduino IDE, install the library in
+your sketchbook's ``libraries`` directory. With Arduino CLI you can
+point directly at the checkout using ``--library``. The sketches use
+the bundled types. See :doc:`arduino` for a compile command.

@@ -1,24 +1,25 @@
 cmake_minimum_required(VERSION 3.15)
-project(simple_echo)
-
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
+project(cyphal_examples LANGUAGES C CXX)
 
 find_package(Threads REQUIRED)
+get_filename_component(LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+set(DSDL_DIR "${LIB_DIR}/../cyphal_types" CACHE PATH "Parent of public_regulated_data_types and voltbro")
 
-add_executable(${CMAKE_PROJECT_NAME} simple_echo.cpp)
-
-add_subdirectory(libcxxcanard)
-include(${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/cyphal_types.cmake)
-
-target_link_libraries(${CMAKE_PROJECT_NAME} PRIVATE libcxxcanard Threads::Threads)
-target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/libcxxcanard
-    ${CMAKE_CURRENT_SOURCE_DIR}/libcxxcanard/libs
-)
-cyphal_add_dsdl_types(${CMAKE_PROJECT_NAME}
+add_subdirectory("${LIB_DIR}" libcxxcanard)
+include("${LIB_DIR}/examples/cyphal_types.cmake")
+cyphal_add_dsdl_types(libcxxcanard
     TYPE_REPOS
-        ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/public_regulated_data_types
-        ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/voltbro_types
+        "${DSDL_DIR}/public_regulated_data_types"
+        "${DSDL_DIR}/voltbro"
 )
+target_include_directories(libcxxcanard INTERFACE
+    "${LIB_DIR}" "${LIB_DIR}/libs"
+    "${CMAKE_CURRENT_BINARY_DIR}/cyphal_types/traits"
+    "${CMAKE_CURRENT_BINARY_DIR}/cyphal_types/c"
+)
+
+foreach(example simple_echo service_echo full_example echo_server)
+    add_executable(${example} ${example}.cpp)
+    target_compile_features(${example} PRIVATE cxx_std_17)
+    target_link_libraries(${example} PRIVATE libcxxcanard Threads::Threads)
+endforeach()

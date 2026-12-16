@@ -2,9 +2,7 @@
 
 #include "../allocator.h"
 
-/**
- * Наивный менеджер памяти, просто обертка вокруг malloc и free.
- */
+/// Use the system heap for CAN allocations. Select this allocator as the second factory template argument.
 class SystemAllocator : public AbstractAllocator {
 public:
 

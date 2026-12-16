@@ -9,10 +9,7 @@
 #include <utility>
 #include <mutex>
 
-/**
- * Реализация для linux, работает на основне SocketCAN.
- * Аргументы для конструкторов смотри в `CyphalInterface::create_bss / CyphalInterface::create_heap` (фабричные методы).
-*/
+/// Linux SocketCAN provider. Pass an active CAN FD interface name such as vcan0 to the node factory.
 class LinuxCAN : public AbstractCANProvider {
 public:
     using Handler = const std::string&;

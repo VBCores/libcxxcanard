@@ -3,7 +3,6 @@
 #include <cyphal/providers/LinuxCAN.h>
 #include <cyphal_common_types.hpp>
 
-#include <cstdlib>
 #include <iostream>
 #include <unistd.h>
 
@@ -25,20 +24,9 @@ bool spin_until(CyphalInterface& interface, uint64_t timeout_ms, Predicate&& pre
     return false;
 }
 
-int main() {
-    UtilityConfig config(
-        _micros_64,
-        []() {
-            std::cerr << "Cyphal error handler was called" << std::endl;
-            std::exit(1);
-        }
-    );
+int main(int argc, char** argv) {
     auto interface = CyphalInterface::create_heap<LinuxCAN, SystemAllocator>(
-        LOCAL_NODE_ID,
-        "vcan1.3",
-        64,
-        config
-    );
+        LOCAL_NODE_ID, argc > 1 ? argv[1] : "vcan1.3", 64, DEFAULT_CONFIG);
 
     bool received = false;
     uint32_t echoed_value = 0;

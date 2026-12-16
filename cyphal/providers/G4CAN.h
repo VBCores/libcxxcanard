@@ -6,10 +6,7 @@
 
 #include <utility>
 
-/**
- * Реализация для stm32g4, работает на основне SocketCAN.
- * Аргументы для конструкторов смотри в `CyphalInterface::create_bss / CyphalInterface::create_heap` (фабричные методы).
-*/
+/// STM32 HAL provider. Pass an FDCAN handle and route incoming extended frames to RX FIFO 0.
 class G4CAN : public AbstractCANProvider {
 public:
     using Handler = FDCAN_HandleTypeDef*;

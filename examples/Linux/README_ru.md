@@ -1,35 +1,25 @@
-# Linux Examples
+# Примеры SocketCAN
 
-В этой папке лежат маленькие SocketCAN примеры, "парные" для Arduino sketches:
-
-- `simple_echo.cpp` говорит с `examples/Arduino/simple_echo`.
-- `service_echo.cpp` говорит с `examples/Arduino/service_echo`.
-- `full_example.cpp` говорит с `examples/Arduino/full_example`.
-
-В `.cpp` файлах используются фиксированные demo values: SocketCAN interface `vcan1.3`, local
-node-ID `42`, target node-ID `2` и timeout 5 секунд.
-
-## Структура проекта
-
-Используйте примеры как обычные source files в проекте такой формы:
-
-```txt
-project/
-    CMakeLists.txt
-    simple_echo.cpp
-    libcxxcanard/
-    cyphal_types/
-        cyphal_types.cmake
-        public_regulated_data_types/
-        voltbro_types/
-```
-
-Минимальный `CMakeLists.txt` см. в этой папке
-
-Сборка и запуск:
+Для сборки нужны CMake 3.15+, компилятор C++17 и `nnvg` или `uv`. В `DSDL_DIR` укажите каталог с репозиториями `public_regulated_data_types` и `voltbro`. Внутри второго находится каталог `voltbro/`. Выполните из корня библиотеки
 
 ```sh
-cmake -S . -B build
-cmake --build build
-./build/simple_echo
+cmake -S examples/Linux -B build/linux -DDSDL_DIR="$PWD/../cyphal_types"
+cmake --build build/linux -j
 ```
+
+## Проверка без платы
+
+На активном виртуальном интерфейсе запустите `./build/linux/echo_server vcan0`. Во втором терминале выполните
+
+```sh
+./build/linux/simple_echo vcan0
+./build/linux/service_echo vcan0
+```
+
+Первый клиент проверяет возврат Natural32 на портах 5000 и 5001. Второй вызывает Echo на порту 101 через `CyphalAsync`. Остановите сервер сочетанием Ctrl+C.
+
+## Проверка с платой
+
+Запустите [скетч Arduino](../Arduino/README_ru.md) с тем же именем, что и клиент. Первым аргументом передайте интерфейс, например `./build/linux/full_example can0`. По умолчанию клиенты используют `vcan1.3`, ID 42 и таймаут 5 секунд на операцию. У платы и Linux-сервера одинаковый ID 2, поэтому запускайте их по отдельности.
+
+Для `full_example` нужен полный скетч с включённой телеметрией. Клиент отправляет 777 на порт 5000, принимает сообщения на 5001 и 5100, вызывает Echo, записывает 2.0 в `control.gain` и читает `natural32.last`. Используйте тестовый узел, где разрешена такая запись.

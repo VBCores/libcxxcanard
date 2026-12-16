@@ -35,6 +35,8 @@ micros_t micros_64();
 #define micros_64 micros
 #endif
 
+/// STM32 node with heartbeat, node information and register services.
+/// Template arguments specify transmit capacity in frames, restart delay in milliseconds and register count.
 template<size_t QUEUE_SIZE, millis_t DELAY_ON_ERROR, size_t REGISTERS_COUNT>
 class EmbeddedCyphal: public CyphalInterface {
 protected:
@@ -138,6 +140,7 @@ protected:
     }
 
 public:
+    /// Construct from an FDCAN handle, local ID, node name and register table. The longer overload accepts version metadata.
     explicit EmbeddedCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -156,6 +159,7 @@ public:
         )
     {}
 
+    /// Provide protocol, hardware and software versions and a software revision for GetInfo replies.
     explicit EmbeddedCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -197,14 +201,17 @@ public:
         detach_provider();
     }
 
+    /// Set the mode advertised in the next heartbeat using a uavcan.node.Mode value.
     void set_mode(uint8_t mode) {
         _mode = mode;
     }
 
+    /// Set the health advertised in the next heartbeat using a uavcan.node.Health value.
     void set_status(uint8_t status) {
         _health_status = status;
     }
 
+    /// Call frequently from the main loop to service CAN, application reporting and heartbeat publication.
     __attribute__((hot, flatten)) void cyphal_loop() {
         if (_is_cyphal_on) {
             loop();
@@ -225,6 +232,7 @@ public:
         }
     }
 
+    /// Override to configure receive filters and install application subscriptions before FDCAN starts.
     virtual void setup_subscriptions() {
         HAL_FDCAN_ConfigGlobalFilter(
             this->hfdcan,
@@ -238,10 +246,12 @@ public:
     #pragma GCC diagnostic push
     #pragma GCC diagnostic ignored "-Wunused-parameter"
     // NOTE: <current_t> parameter required by the interface, but not used in this implementation
+    /// Override for periodic publishing. The argument is the current millisecond counter.
     virtual void in_loop_reporting(millis_t current_t) {
     #pragma GCC diagnostic pop
     }
 
+    /// Install subscriptions, start FDCAN and enter operational mode. Call once after constructing with make_cyphal().
     void begin() {
         finish_cyphal_setup();
         set_mode(uavcan_node_Mode_1_0_OPERATIONAL);
@@ -250,12 +260,14 @@ public:
 
 
 #ifdef ARDUINO
+/// Arduino STM32 node. Pass the number of application registers as the template argument.
 template<size_t REGISTERS_COUNT = 0>
 class ArduinoCyphal : public EmbeddedCyphal<128, 500, REGISTERS_COUNT> {
 private:
     using Base = EmbeddedCyphal<128, 500, REGISTERS_COUNT>;
 
 public:
+    /// Use an initialized FDCAN handle and a distinct node ID. Supply a node name and register table as needed.
     explicit ArduinoCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -270,6 +282,7 @@ public:
         )
     {}
 
+    /// Accept data frames in RX FIFO 0. Call this base implementation before adding sketch subscriptions.
     void setup_subscriptions() override {
         HAL_IMPORTANT(HAL_FDCAN_ConfigGlobalFilter(
             this->hfdcan,

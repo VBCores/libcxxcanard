@@ -22,10 +22,22 @@
 
 #include "cyphal/node/registers_utils.hpp"
 
-enum class AsyncDispatch { Automatic, Manual };
+/// Choose where Linux async continuations run. Ordinary subscription callbacks still run on the RX thread.
+enum class AsyncDispatch {
+    Automatic,  ///< Run continuations on a dedicated worker.
+    Manual      ///< Run continuations in poll() on the calling thread.
+};
 
+/// State of a service call or register operation. Only Pending can change.
 enum class RequestStatus {
-    Pending, Success, Timeout, Cancelled, Busy, TransportError, InvalidArgument, InvalidResponse
+    Pending,          ///< Queued or awaiting a reply.
+    Success,          ///< A result is available.
+    Timeout,          ///< The request deadline expired.
+    Cancelled,        ///< The caller cancelled the operation or destroyed the client.
+    Busy,             ///< Queue full, response port occupied or next transfer ID temporarily reserved.
+    TransportError,   ///< Serialization or transmit enqueue failed.
+    InvalidArgument,  ///< Invalid address, conflicting service type, invalid name or oversized string.
+    InvalidResponse   ///< The returned register type, size or permissions do not match the request.
 };
 
 namespace cyphal_async_detail {
@@ -156,6 +168,8 @@ struct Context {
 };
 }  // namespace cyphal_async_detail
 
+/// Result of an asynchronous operation. T is the response payload or the requested register value.
+/// Copies share one result and at most one continuation.
 template<class T>
 class CyphalFuture {
     friend class CyphalAsync;
@@ -179,23 +193,30 @@ class CyphalFuture {
     }
 
 public:
+    /// Report the current outcome, accounting for an elapsed deadline.
     RequestStatus status() const {
         std::lock_guard lock(context->mutex);
         if (op->status == RequestStatus::Pending) context->advance(*session);
         return op->status;
     }
 
+    /// Return true for any terminal status, including a failure or cancellation.
     bool ready() const { return status() != RequestStatus::Pending; }
 
-    std::future_status wait_for(cyphal_async_detail::Timeout duration) const {
+    /// Wait up to duration in microseconds. A wait timeout does not cancel the underlying request.
+    /// A ready result may still represent a failed operation. Check status() or get().
+    std::future_status wait_for(std::chrono::microseconds duration) const {
         return wait_until(Clock::now() + duration);
     }
 
+    /// Wait for completion or the request deadline. Return an empty optional on failure.
+    /// In manual mode, call loop() until ready() before calling get().
     std::optional<T> get() const {
         wait_until(Clock::time_point::max());
         return op->value;
     }
 
+    /// Return true if this call cancelled the pending request. An already transmitted write may still take effect.
     bool cancel() const {
         std::lock_guard lock(context->mutex);
         if (op->status != RequestStatus::Pending) return false;
@@ -204,7 +225,9 @@ public:
         return op->status == RequestStatus::Cancelled;
     }
 
-    // One continuation, dispatched by the selected mode. Accepts (optional<T>) or (optional<T>, RequestStatus).
+    /// Schedule one callback accepting an optional result and optionally a RequestStatus.
+    /// Completion runs in the selected dispatch mode, even for an already completed request.
+    /// @throws std::logic_error if a continuation is attached or the client is stopped.
     template<class F>
     void then(F callback) const {
         std::lock_guard lock(context->mutex);
@@ -224,6 +247,8 @@ public:
     }
 
 #if defined(__cpp_lib_coroutine)
+    /// C++20 only. Await the optional result. Keep the coroutine alive until completion.
+    /// A suspended coroutine resumes on the dispatch thread.
     auto operator co_await() const {
         struct Awaiter {
             CyphalFuture future;
@@ -242,6 +267,9 @@ public:
 #endif
 };
 
+/// Client for typed services and registers. Requires C++17 and dynamic allocation. Excluded from Arduino.
+/// Timeout arguments accept std::chrono durations convertible to microseconds.
+/// Destroying the client cancels pending requests and discards undelivered callbacks.
 class CyphalAsync : public CyphalInterface {
     using Clock = cyphal_async_detail::Clock;
     using Timeout = cyphal_async_detail::Timeout;
@@ -335,6 +363,7 @@ class CyphalAsync : public CyphalInterface {
 public:
     using CyphalInterface::CyphalInterface;
 
+    /// Create a shared async client. Supply the local node ID, CAN interface, transmit capacity in frames and utilities.
     template<class Provider, class Allocator, class... Args>
     static std::shared_ptr<CyphalAsync> create_heap(
         CanardNodeID node, typename Provider::Handler handler, size_t capacity,
@@ -344,6 +373,8 @@ public:
             node, handler, capacity, std::forward<Args>(args)..., config);
     }
 
+    /// Construct in caller-owned storage sized for the allocator, provider and CyphalAsync.
+    /// Async operations still require dynamic memory.
     template<class Provider, class Allocator, class... Args>
     static CyphalAsync* create_bss(
         std::byte* buffer, CanardNodeID node, typename Provider::Handler handler,
@@ -375,11 +406,14 @@ public:
         context->completed.clear();
     }
 
+    /// Process deadlines and dispatch one batch of ready callbacks on the calling thread.
+    /// Use with manual dispatch. This call alone does not receive or transmit CAN frames.
     void poll() {
         auto state = context;
         state->dispatch(false);
     }
 
+    /// Service CAN and dispatch completions in one pass. Repeat in manual mode without background workers.
     void loop() override {
 #ifdef __linux__
         using namespace std::chrono;
@@ -399,10 +433,12 @@ public:
     }
 
 #ifdef __linux__
+    /// Start Linux transport and automatic completion dispatch. The transmit delay is in microseconds.
     void start_threads(uint64_t tx_delay_micros = 50) override {
         start_threads(tx_delay_micros, AsyncDispatch::Automatic);
     }
 
+    /// Start Linux transport with a transmit delay in microseconds. In Manual mode call poll() from an application timer.
     void start_threads(uint64_t tx_delay_micros, AsyncDispatch mode) {
         if (dispatcher.joinable()) throw std::logic_error("Cyphal dispatcher still running");
         CyphalInterface::start_threads(tx_delay_micros);
@@ -417,6 +453,7 @@ public:
         }
     }
 
+    /// Stop workers from the control thread before switching modes. Pending deadlines continue to run.
     void stop_all_threads() override {
         {
             std::lock_guard lock(context->mutex);
@@ -432,24 +469,34 @@ public:
     }
 #endif
 
+    /// Queue a typed request and return a future for the generated response type.
+    /// @param node Server node ID.
+    /// @param port Service ID. Use one request type per port and leave its response subscription to this client.
+    /// @param request Payload copied before returning.
+    /// @param timeout Total time budget including queueing. Up to 32 requests per server and port run in order.
     template<class Request>
-    auto call_service(CanardNodeID node, CanardPortID port, const Request& request, Timeout timeout) {
+    auto call_service(CanardNodeID node, CanardPortID port, const Request& request, std::chrono::microseconds timeout) {
         using Response = typename CyphalServiceTraits<Request>::Response;
         return submit<Response>(node, port, request, timeout, [](const Response& msg) { return msg; });
     }
 
+    /// Use the fixed service ID defined by the request type. The timeout includes time in the queue.
     template<class Request>
-    auto call_service(CanardNodeID node, const Request& request, Timeout timeout) {
+    auto call_service(CanardNodeID node, const Request& request, std::chrono::microseconds timeout) {
         return call_service(node, CyphalServiceTraits<Request>::port_id, request, timeout);
     }
 
+    /// Read one bool, float, int32_t, uint32_t or std::string. Names must contain 1 to 255 bytes without NUL.
+    /// A missing register, wrong type or non-scalar numeric value yields InvalidResponse.
     template<class T>
-    CyphalFuture<T> read_register(CanardNodeID node, std::string_view name, Timeout timeout) {
+    CyphalFuture<T> read_register(CanardNodeID node, std::string_view name, std::chrono::microseconds timeout) {
         return access<T>(node, name, nullptr, timeout);
     }
 
+    /// Write a scalar or a string of up to 256 bytes. Return the actual value reported by the server.
+    /// A read-only register yields InvalidResponse. After a timeout, read back before retrying.
     template<class T>
-    auto write_register(CanardNodeID node, std::string_view name, const T& value, Timeout timeout) {
+    auto write_register(CanardNodeID node, std::string_view name, const T& value, std::chrono::microseconds timeout) {
         if constexpr (std::is_convertible_v<const T&, std::string_view>) {
             std::string text(value);
             return access(node, name, &text, timeout);

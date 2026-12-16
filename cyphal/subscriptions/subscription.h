@@ -7,6 +7,7 @@
 #include "cyphal/interfaces.h"
 #include "libcanard/canard.h"
 
+/// Shared ownership of the node for the lifetime of a subscription.
 using InterfacePtr = const std::shared_ptr<CyphalInterface>;
 class IHasFilter {
 public:
@@ -14,9 +15,8 @@ public:
     virtual ~IHasFilter() = default;
 };
 
-/**
- * TODO docs
-*/
+/// Receive a typed payload by overriding handler(const T&, CanardRxTransfer*).
+/// Keep the subscription alive while listening. Stop receive processing before destroying it.
 template <typename T>
 class AbstractSubscription : public TransferListener, public IHasFilter {
     using Type = T;
@@ -31,8 +31,10 @@ protected:
 
 public:
     // NOLINTBEGIN(modernize-pass-by-value)
+    /// Listen for messages on the given subject.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id)
         : AbstractSubscription(interface, port_id, CanardTransferKindMessage){};
+    /// Listen for the specified transfer kind. Each port and kind accepts one subscription.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id, CanardTransferKind kind)
         : port_id(port_id), kind(kind), interface(interface) {
         sub.user_reference = static_cast<void*>(this);
@@ -40,6 +42,7 @@ public:
     };
     // NOLINTEND(modernize-pass-by-value)
 
+    /// Build a hardware acceptance filter for this subscription and local node ID.
     CanardFilter make_filter(CanardNodeID node_id) override{
         CanardFilter out = {};
 

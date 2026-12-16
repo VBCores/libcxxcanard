@@ -1,24 +1,15 @@
-# Arduino Examples
+# Arduino sketches for VBCore G4
 
-These sketches target the VBCore STM32G4 Arduino setup and use the packed
-library from `src/`.
-
-## Sketches
-
-- `simple_echo/simple_echo.ino`: minimal callback-style message echo. It
-  subscribes to `UInt32` on port `5000` and publishes the same value on `5001`.
-- `service_echo/service_echo.ino`: minimal callback-style service. It
-  subscribes to service `101` as `CanardTransferKindRequest` and echoes the
-  request string in the response.
-- `full_example/full_example.ino`: class-style subscriptions, periodic
-  telemetry, echo service, node info, and registers.
-
-## Build
-
-Compile a sketch with Arduino CLI or the helper used for STM32 Arduino builds:
+Install STM32duino and VBCoreG4_arduino_system. From the libcxxcanard root, run
 
 ```sh
-arduino-cli compile -b STMicroelectronics:stm32:GenG4:pnum=GENERIC_G474RETX examples/Arduino/simple_echo
+arduino-cli compile -b STMicroelectronics:stm32:GenG4:pnum=GENERIC_G474RETX --library "$PWD" examples/Arduino/simple_echo
 ```
 
-The Linux peers in `../Linux` are written to talk to these sketches over CAN.
+Change the last directory name to select a different sketch. All sketches use node 2 and a serial speed of 115200 baud.
+
+- `simple_echo` echoes Natural32 from subject 5000 to 5001.
+- `service_echo` answers Echo requests on service 101.
+- `full_example` adds telemetry on subjects 5001 and 5100 to the Echo service. Write `telemetry.enabled` and `control.gain` or read `natural32.last` for the latest value received on 5000.
+
+Test each sketch with the [matching Linux client](../Linux/README.md).

@@ -1,40 +1,51 @@
 libcxxcanard
 ============
 
-``libcxxcanard`` is a small C++17 wrapper around OpenCyphal
-`libcanard <https://github.com/OpenCyphal/libcanard>`_ and ``o1heap``.
-It keeps the transport model close to the C implementation, but gives
-application code a compact typed interface for sending messages, handling
-subscriptions, answering services, and exposing Cyphal registers.
+Use C++17 to send Cyphal messages over CAN FD, answer service requests
+and change settings on a remote node. You can try the first two programs
+on Linux without a CAN adapter.
 
-The library is used in three main shapes:
+.. code-block:: cpp
 
-* Linux and normal CMake projects through SocketCAN and generated DSDL headers.
-* STM32 bare-metal projects through the G4 FDCAN provider.
-* STM32 Arduino projects through the packed Arduino library in ``src/``.
+   auto gain = bus->read_register<float>(2, "control.gain", 500ms);
+   if (auto value = gain.get()) {
+       std::cout << "Gain = " << *value << '\n';
+   }
 
-Current type model
-------------------
+This example uses a running :doc:`CyphalAsync client <async>` and a node
+that exposes a floating-point register. For a first exchange without a
+register server, start with :doc:`linux`.
 
-Application code uses raw Nunavut-generated C structs directly. For example,
-``uavcan_primitive_scalar_Natural32_1_0`` is the message type. A generated C++
-traits sidecar, such as ``uavcan/primitive/scalar/Natural32_1_0.hpp``, registers
-the serializer, deserializer, extent, and serialization buffer size for
-``CyphalInterface``.
+Choose a starting point
+-----------------------
 
-There is no legacy wrapper alias layer. Include ``.hpp`` generated sidecars in
-C++ and Arduino code.
-
-Contents
---------
+* **Linux** — :doc:`run two peers on a virtual bus <linux>`.
+* **STM32** — :doc:`run an Arduino sketch or integrate with HAL <arduino>`.
+* **Existing CMake project** — :doc:`add the library and your data types <dsdl>`.
+* **Existing node** — :doc:`publish and subscribe <messages>`,
+  :doc:`call a service <services>` or :doc:`work with registers <registers>`.
 
 .. toctree::
-   :maxdepth: 2
+   :caption: Getting started
+   :maxdepth: 1
 
    installation
-   dsdl
    linux
    arduino
+   dsdl
+
+.. toctree::
+   :caption: Using the API
+   :maxdepth: 1
+
+   messages
+   services
+   async
+   registers
    examples
    api
 
+.. toctree::
+   :maxdepth: 1
+
+   reference

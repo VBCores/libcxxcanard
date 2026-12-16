@@ -1,36 +1,25 @@
-# Linux Examples
+# SocketCAN examples
 
-This folder contains small SocketCAN peers for the Arduino sketches:
-
-- `simple_echo.cpp` talks to `examples/Arduino/simple_echo`.
-- `service_echo.cpp` talks to `examples/Arduino/service_echo`.
-- `full_example.cpp` talks to `examples/Arduino/full_example`.
-
-The `.cpp` files use fixed
-demo values: SocketCAN interface `vcan1.3`, local node-ID `42`, target node-ID
-`2`, and a 5 second timeout.
-
-## Project Shape
-
-Use the examples as regular source files in a project like this:
-
-```txt
-project/
-    CMakeLists.txt
-    simple_echo.cpp
-    libcxxcanard/
-    cyphal_types/
-        cyphal_types.cmake
-        public_regulated_data_types/
-        voltbro_types/
-```
-
-Minimal `CMakeLists.txt` for one executable see in this directory.
-
-Build and run:
+From the repository root, build all four programs with CMake 3.15+, a C++17 compiler and `nnvg` or `uv`. Set `DSDL_DIR` to the directory containing the two checkouts `public_regulated_data_types` and `voltbro`. The latter contains the `voltbro/` namespace.
 
 ```sh
-cmake -S . -B build
-cmake --build build
-./build/simple_echo
+cmake -S examples/Linux -B build/linux -DDSDL_DIR="$PWD/../cyphal_types"
+cmake --build build/linux -j
 ```
+
+## Try two processes without hardware
+
+Start `./build/linux/echo_server vcan0` on an active virtual CAN interface. In another terminal run the following commands.
+
+```sh
+./build/linux/simple_echo vcan0
+./build/linux/service_echo vcan0
+```
+
+The first echoes a Natural32 value on subjects 5000 and 5001. The second calls Echo on service 101 with `CyphalAsync`. Stop the server with Ctrl+C.
+
+## Try a board
+
+Use the [Arduino sketch](../Arduino/README.md) with the same name as the client. Pass the SocketCAN interface as the first argument, for example `./build/linux/full_example can0`. The clients default to `vcan1.3`, use node 42 and wait up to five seconds per operation. The board and the Linux server both use node 2. Run only one of them per bus.
+
+`full_example` needs the full sketch with telemetry enabled. It sends 777 on subject 5000, receives telemetry on 5001 and 5100, calls Echo, writes `control.gain` to 2.0 and reads `natural32.last`. Use a test node where this write is intended.

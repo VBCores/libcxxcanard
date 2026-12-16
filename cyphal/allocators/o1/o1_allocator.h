@@ -4,10 +4,7 @@
 
 #include "../allocator.h"
 
-/**
- * Обертка вокруг O1Heap. Рекомендуемый аллокатор для cyphal. Можем аллоцировать память для себя сам при создании,
- * может принять указатель на заранее выделенный участок.
- */
+/// Use a fixed-size pool for CAN allocations. Select this allocator as the second factory template argument.
 class O1Allocator : public AbstractAllocator {
 private:
     O1HeapInstance* o1heap = nullptr;
@@ -17,18 +14,9 @@ private:
     bool is_self_allocated = false;
 
 public:
-    /**
-     * Создать на основе заранее выделенной памяти.
-     *
-     * @param size Размер буффера
-     * @param memory Указатель на выделенный сегмент
-     */
+    /// Use a caller-owned memory arena of the given size in bytes. Keep it alive while the node is active.
     O1Allocator(size_t size, void* memory, const UtilityConfig& utilities);
-    /**
-     * Создать аллокатор, который выдеит себя память сам.
-     *
-     * @param size Размер буффера
-     */
+    /// Allocate a private pool of the given size in bytes.
     explicit O1Allocator(size_t size, const UtilityConfig& utilities);
     ~O1Allocator() override;
     void reset() override;

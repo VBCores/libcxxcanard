@@ -1,39 +1,21 @@
-import pathlib
+from pathlib import Path
 import subprocess
 
-DOCS_DIR = pathlib.Path(__file__).resolve().parent
-subprocess.run(["doxygen", "Doxyfile"], cwd=DOCS_DIR, check=True)
-
-# Configuration file for the Sphinx documentation builder.
-#
-# For the full list of built-in configuration values, see the documentation:
-# https://www.sphinx-doc.org/en/master/usage/configuration.html
-
-# -- Project information -----------------------------------------------------
-# https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
-
 project = "libcxxcanard"
-copyright = "2024, Igor Beschastnov"
 author = "Igor Beschastnov"
-release = "0.2.0"
-
-# -- General configuration ---------------------------------------------------
-# https://www.sphinx-doc.org/en/master/usage/configuration.html#general-configuration
-
 extensions = ["breathe", "sphinx_rtd_theme"]
-
-# Breathe Configuration
-breathe_default_project = "libcxxcanard"
-breathe_projects = {
-    "libcxxcanard": str(DOCS_DIR / "doxygen" / "xml")
-}
-
-templates_path = ["_templates"]
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store"]
-
-
-# -- Options for HTML output -------------------------------------------------
-# https://www.sphinx-doc.org/en/master/usage/configuration.html#options-for-html-output
-
 html_theme = "sphinx_rtd_theme"
-html_static_path = ["_static"]
+exclude_patterns = ["_build", "doxygen"]
+highlight_language = "cpp"
+
+docs_dir = Path(__file__).resolve().parent
+subprocess.run(["doxygen", "Doxyfile"], cwd=docs_dir, check=True)
+breathe_projects = {project: str(docs_dir / "doxygen/xml")}
+breathe_default_project = project
+
+# These identifiers in public signatures belong to dependencies or non-public bases.
+nitpick_ignore_regex = [
+    ("cpp:identifier", r"u?int(8|16|32|64)_t|size_t|millis_t|co_await"),
+    ("cpp:identifier", r"Canard[A-Za-z]+|FDCAN_HandleTypeDef|uavcan_.*"),
+    ("cpp:identifier", r"AbstractAllocator|AbstractCANProvider|IHasFilter|TransferListener"),
+]

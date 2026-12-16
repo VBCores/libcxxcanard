@@ -50,21 +50,18 @@ uint64_t _micros_64();
 #endif
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-const-or-ref-data-members)
-/**
- * Коллекция разных функций, требуемых для работы cyphal: микросекунды и обработчик ошибок.
- * Не очень типично для linux, но привычно на stm32 - поэтому используется везде ради кроссплатформенности.
-*/
+/// Clock and error callbacks copied into the node at creation.
 struct UtilityConfig {
+    /// Monotonic time source with microsecond resolution.
     using micros_64_type = std::function<uint64_t()>;
+    /// Called when a transport operation reports an error.
     using error_handler_type = std::function<void()>;
 
     const micros_64_type micros_64;
     const error_handler_type error_handler;
 
-    /**
-     * @param micros Функция (функтор), возвращающая `uint64_t` микросекунды
-     * @param handler Функция - "*что делать при ошибке*". На stm32 обычно просто `Error_Handler`, на linux - что угодно, можно просто `exit()`.
-    */
+    /// @param micros Monotonic clock returning elapsed microseconds as uint64_t.
+    /// @param handler Application callback for transport errors. The Linux default exits the process.
     explicit UtilityConfig(micros_64_type&& micros, error_handler_type&& handler) noexcept
         : micros_64(std::forward<micros_64_type>(micros)),
           error_handler(std::forward<error_handler_type>(handler)){};
@@ -72,6 +69,7 @@ struct UtilityConfig {
 // NOLINTEND(cppcoreguidelines-avoid-const-or-ref-data-members)
 
 #ifdef __linux__
+/// Linux clock and a fatal error handler that exits with status 1.
 extern const UtilityConfig DEFAULT_CONFIG;
 #endif
 
@@ -113,10 +111,7 @@ public:
 #include "o1heap/o1heap.h"
 
 
-/**
- * Обертка вокруг O1Heap. Рекомендуемый аллокатор для cyphal. Можем аллоцировать память для себя сам при создании,
- * может принять указатель на заранее выделенный участок.
- */
+/// Use a fixed-size pool for CAN allocations. Select this allocator as the second factory template argument.
 class O1Allocator : public AbstractAllocator {
 private:
     O1HeapInstance* o1heap = nullptr;
@@ -126,18 +121,9 @@ private:
     bool is_self_allocated = false;
 
 public:
-    /**
-     * Создать на основе заранее выделенной памяти.
-     *
-     * @param size Размер буффера
-     * @param memory Указатель на выделенный сегмент
-     */
+    /// Use a caller-owned memory arena of the given size in bytes. Keep it alive while the node is active.
     O1Allocator(size_t size, void* memory, const UtilityConfig& utilities);
-    /**
-     * Создать аллокатор, который выдеит себя память сам.
-     *
-     * @param size Размер буффера
-     */
+    /// Allocate a private pool of the given size in bytes.
     explicit O1Allocator(size_t size, const UtilityConfig& utilities);
     ~O1Allocator() override;
     void reset() override;
@@ -149,9 +135,7 @@ public:
 };
 
 
-/**
- * Наивный менеджер памяти, просто обертка вокруг malloc и free.
- */
+/// Use the system heap for CAN allocations. Select this allocator as the second factory template argument.
 class SystemAllocator : public AbstractAllocator {
 public:
 
@@ -344,10 +328,7 @@ __attribute__((optimize("O1"))) static inline void delay_cycles(
 
 #include <utility>
 
-/**
- * Реализация для stm32g4, работает на основне SocketCAN.
- * Аргументы для конструкторов смотри в `CyphalInterface::create_bss / CyphalInterface::create_heap` (фабричные методы).
-*/
+/// STM32 HAL provider. Pass an FDCAN handle and route incoming extended frames to RX FIFO 0.
 class G4CAN : public AbstractCANProvider {
 public:
     using Handler = FDCAN_HandleTypeDef*;
@@ -454,11 +435,10 @@ struct CyphalServiceTraits;
 #include <vector>
 
 
-constexpr uint64_t DEFAULT_TIMEOUT_MICROS = 1000000;  // 1 sec
+/// Default time to transmit a queued transfer, in microseconds.
+constexpr uint64_t DEFAULT_TIMEOUT_MICROS = 1000000;
 
-/**
- * Основной класс со всей функциональностью. Это единственный класс непостредственно из этой библиотеки, экземплляр которого надо создать.
- */
+/// Listener for completed incoming transfers.
 using TransferListener = IListener<CanardRxTransfer*>;
 
 inline void delete_provider(AbstractCANProvider* provider) {
@@ -472,6 +452,8 @@ void destroy_provider(AbstractCANProvider* provider) {
 
 using ProviderPtr = std::unique_ptr<AbstractCANProvider, void (*)(AbstractCANProvider*)>;
 
+/// A Cyphal/CAN node. Use create_heap() for shared ownership or create_bss() for caller-owned storage.
+/// Configure subscriptions before starting background transport.
 class CyphalInterface : public std::enable_shared_from_this<CyphalInterface> {
 private:
     const CanardNodeID node_id;
@@ -558,10 +540,7 @@ protected:
     void clear_callback_subscriptions();
 
 public:
-    /**
-     * Конструктор, позволяющий самому инициализировать AbstractCANProvider.
-     * Не рекомендуется к использованию, **всегда** предпочитайте `create_bss` / `create_heap`.
-    */
+    // For custom providers. Applications normally use create_bss() or create_heap().
     CyphalInterface(
         CanardNodeID node_id,
         const UtilityConfig& config,
@@ -572,16 +551,14 @@ public:
         {};
     virtual ~CyphalInterface();
 
-    /**
-     * Инициализировать CyphalInterface в глобальной памяти (.bss), не использует кучу.
-     *
-     * @param buffer Буффер размера `sizeof(CyphalInterface) + sizeof(выбранный_провайдер) + sizeof(выбранный_аллокатор)`
-     * @param node_id ID текущей ноды
-     * @param handler Низкоуровневый интерфейс CAN. Для linux просто строка "can0"/"can1". Для stm32 - обычно `&hfdcan1`.
-     * @param queue_len Размер очереди сообщений
-     * @param args Variadic параметры, которые будут переданы в provider.
-     * @param config Ссылка на UtilityConfig.
-    */
+    /// Construct the node in aligned caller-owned storage. Keep it alive until destruction.
+    /// @param buffer Space for the allocator, provider and interface, in that order.
+    /// @param node_id Unique local node ID in the range 0 to 127.
+    /// @param handler SocketCAN interface name or STM32 FDCAN handle.
+    /// @param queue_len Transmit capacity in CAN frames.
+    /// @param config Monotonic clock and error handler.
+    /// @param args Additional allocator arguments, such as a memory arena.
+    /// @return A pointer into the buffer. Do not call delete on it.
     template <typename Provider, class Allocator, class... Args>
     static CyphalInterface* create_bss(
         std::byte* buffer,
@@ -594,16 +571,12 @@ public:
         return create_bss_impl<CyphalInterface, Provider, Allocator, Args...>(
             buffer, node_id, handler, queue_len, config, std::forward<Args>(args)...);
     }
-    /**
-     * Инициализировать CyphalInterface на куче. Гораздо удобнее чем .bss, выделяет память только на старте программы и столько же сколько и `create_bss`,
-     * поэтому если можете пользоваться кучей - пользуйтесь этим методом.
-     *
-     * @param node_id ID текущей ноды
-     * @param handler Низкоуровневый интерфейс CAN. Для linux просто строка "can0"/"can1". Для stm32 - обычно `&hfdcan1`.
-     * @param queue_len Размер очереди сообщений
-     * @param args Variadic параметры, которые будут переданы в provider.
-     * @param config Ссылка на UtilityConfig.
-    */
+    /// Create a node with shared ownership.
+    /// @param node_id Unique local node ID in the range 0 to 127.
+    /// @param handler SocketCAN interface name or STM32 FDCAN handle.
+    /// @param queue_len Maximum number of CAN frames queued for transmission.
+    /// @param args Additional allocator arguments.
+    /// @param config Clock and error callbacks. Linux applications can use DEFAULT_CONFIG.
     template <typename Provider, class Allocator, class... Args>
     static std::shared_ptr<CyphalInterface> create_heap(
         CanardNodeID node_id,
@@ -616,25 +589,20 @@ public:
             node_id, handler, queue_len, std::forward<Args>(args)..., config);
     }
 
+    /// Return the clock and error callbacks for this node.
     const UtilityConfig& get_utilities() const {
         return utilities;
     }
-    /**
-     * Проверка, инициализирован ли интерфейс (должна быть всегда `true`, если вы использовали `create_...`).
-    */
+    /// Return whether a provider is attached. This does not test remote connectivity.
     bool is_up() { return bool(provider); }
-    /**
-    * Количество FDCAN-сообщений в очереди на отправку.
-    */
+    /// Return the number of queued CAN frames, including frames of multi-frame transfers.
     size_t queue_size() {
         provider->lock_canard();
         size_t answer = provider->queue.size;
         provider->unlock_canard();
         return answer;
     }
-    /**
-    * Очистить очередь на отправку
-    */
+    /// Discard unsent frames. Frames already passed to the controller cannot be recalled.
     void clear_queue() {
         provider->clear_queue();
     }
@@ -648,9 +616,7 @@ public:
      * only after reset() completes; subscriptions and node configuration are retained.
      */
     void reset() { provider->allocator->reset(); }
-    /**
-    * Есть ли еще не отправленные фреймы?
-    */
+    /// Return true while the local transmit queue contains frames.
     bool has_unsent_frames() {
         if (!provider) {
             return false;
@@ -660,9 +626,7 @@ public:
         provider->unlock_canard();
         return answer;
     }
-    /**
-    * Прокрутить логику обработки исходящих сообщений *один раз*.
-    */
+    /// Service the transmit queue once, for example during shutdown. May send several frames.
     void process_tx_once() {  // needed for finalization of the whole program
         if (!provider) {
             return;
@@ -670,21 +634,23 @@ public:
         provider->process_canard_tx();
     }
 
+    /// Receive frames and run completed transfer callbacks on this thread.
+    /// @param all Pass false to consume at most one frame, which may be part of a larger transfer.
     void process_canard_rx(bool all=true) { provider->process_canard_rx(all); }
+    /// Transmit queued frames until the provider is busy or the queue is empty.
+    /// @param all Pass false to process at most one queue entry, including an expired frame.
     void process_canard_tx(bool all = true) { provider->process_canard_tx(all); }
+    /// Check STM32 FDCAN controller status. Has no effect on Linux.
     void update_fdcan_status() { provider->update_fdcan_status(); }
 
-    /**
-    * Обрабатывать входящие/исходящие сообщения. НЕ бесконечный цикл, характерное использование:
-    * ```
-    * while (...) {
-    *   interface->loop();
-    * }
-    * ```
-    */
+    /// Run one receive and transmit pass, including subscription callbacks. Call repeatedly in manual mode.
+    /// On Linux an idle receive can wait up to 50 ms.
     virtual void loop();
 #ifdef __linux__
+    /// Start Linux receive and transmit workers. Do not call loop() while they are active.
+    /// @param tx_delay_micros Delay between transmit passes in microseconds.
     virtual void start_threads(uint64_t tx_delay_micros = 50);
+    /// Stop Linux workers. Call on the control thread before releasing resources used by callbacks.
     virtual void stop_all_threads();
 #endif
 
@@ -694,6 +660,7 @@ public:
         size_t payload_size,
         const void* payload
     ) const;
+    /// Test whether this port already has a subscription of the given transfer kind.
     bool has_subscription(CanardPortID port_id, CanardTransferKind kind) const;
     void unsubscribe(CanardPortID port_id, CanardTransferKind kind);
     // TEMPLATES
@@ -703,12 +670,17 @@ public:
         CanardTransferKind kind,
         CanardRxSubscription* subscription
     );
+    /// Subscribe to a subject. The typed callback receives a payload reference and a transfer pointer.
+    /// Copy data you need after the callback returns. Register only one callback per port and kind.
     template <typename Func>
     void subscribe(CanardPortID port_id, Func&& callback);
+    /// Subscribe to a message, service request or response. The callback selects the payload type.
     template <typename Func>
     void subscribe(CanardPortID port_id, CanardTransferKind kind, Func&& callback);
+    /// Subscribe to a subject with an explicit payload type, for example for a generic lambda.
     template <typename CyphalPayload, typename Func>
     void subscribe(CanardPortID port_id, Func&& callback);
+    /// Subscribe with an explicit payload type and transfer kind. Include the generated .hpp for that type.
     template <typename CyphalPayload, typename Func>
     void subscribe(CanardPortID port_id, CanardTransferKind kind, Func&& callback);
     template <typename CyphalPayload>
@@ -722,15 +694,12 @@ public:
         uint64_t timeout_delta
     ) const;
 
-    /**
-    * Поставить одно сообщение в очередь на отправку.
-    *
-    * @param obj Указатель на сообщение (cyphal-структура)
-    * @param port PortID назначения
-    * @param transfer_id TransferID - отдельные для каждого port и не забывайте инкрементировать!
-    * @param timeout_delta Таймаут отправки в нс - по умочанию 1с
-    * @param priority Приоритет сообщения
-    */
+    /// Serialize and queue a broadcast message. The payload may be reused after the call.
+    /// @param obj Message to publish.
+    /// @param port Subject ID.
+    /// @param transfer_id Persistent counter for this subject. The call advances it automatically.
+    /// @param timeout_delta Transmission deadline relative to now, in microseconds. Defaults to one second.
+    /// @param priority CAN arbitration priority.
     template <typename ObjType>
     inline void send_msg(
         ObjType* obj,
@@ -739,29 +708,23 @@ public:
         uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS,
         CanardPriority priority = CanardPriorityNominal
     ) const;
-    /**
-    * Отправить ответ на запрос.
-    *
-    * @param obj Указатель на сообщение (cyphal-структура)
-    * @param transfer Структура CanardRxTransfer **полученная вместе с запросом**
-    * @param timeout_delta Таймаут отправки в нс - по умочанию 1с
-    */
+    /// Queue a reply from inside a service request callback.
+    /// @param obj Response payload.
+    /// @param transfer Incoming request metadata, used to address and correlate the reply.
+    /// @param timeout_delta Relative transmission deadline in microseconds.
     template <typename ObjType>
     inline void send_response(
         ObjType* obj,
         CanardRxTransfer* transfer,
         uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS
     ) const;
-    /**
-    * Отправить запрос
-    *
-    * @param obj Указатель на сообщение (cyphal-структура)
-    * @param port PortID назначения
-    * @param transfer_id TransferID - отдельные для каждого port и не забывайте инкрементировать!
-    * @param to_node_id NodeID узла назначения
-    * @param timeout_delta Таймаут отправки в нс - по умочанию 1с
-    * @param priority Приоритет сообщения
-    */
+    /// Queue a service request without waiting for a response. Subscribe to responses first.
+    /// @param obj Request payload.
+    /// @param port Service ID.
+    /// @param transfer_id Counter for this service and destination. The call advances it automatically.
+    /// @param to_node_id Destination node ID.
+    /// @param timeout_delta Relative transmit deadline in microseconds. Set a separate response deadline.
+    /// @param priority CAN arbitration priority.
     template <typename ObjType>
     inline void send_request(
         ObjType* obj,
@@ -772,7 +735,8 @@ public:
         CanardPriority priority = CanardPriorityNominal
     ) const;
 
-    /// True only if the entire request was enqueued. Failure does not consume an ID.
+    /// Queue a service request with a relative transmit deadline in microseconds.
+    /// Return true and advance the five-bit ID only if all frames were queued. No response is awaited.
     template <typename T>
     bool try_send_request(const T* obj, CanardPortID port, CanardTransferID* transfer_id,
                           CanardNodeID target, uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS,
@@ -788,6 +752,7 @@ public:
         const;
 };
 
+/// Create an embedded node with shared ownership. Forward the arguments to its constructor and call begin() before use.
 template <typename T, typename... Args>
 std::shared_ptr<T> make_cyphal(Args&&... args) {
     static_assert(
@@ -1031,6 +996,7 @@ inline void CyphalInterface::subscribe(
 
 #include "libcanard/canard.h"
 
+/// Shared ownership of the node for the lifetime of a subscription.
 using InterfacePtr = const std::shared_ptr<CyphalInterface>;
 class IHasFilter {
 public:
@@ -1038,9 +1004,8 @@ public:
     virtual ~IHasFilter() = default;
 };
 
-/**
- * TODO docs
-*/
+/// Receive a typed payload by overriding handler(const T&, CanardRxTransfer*).
+/// Keep the subscription alive while listening. Stop receive processing before destroying it.
 template <typename T>
 class AbstractSubscription : public TransferListener, public IHasFilter {
     using Type = T;
@@ -1055,8 +1020,10 @@ protected:
 
 public:
     // NOLINTBEGIN(modernize-pass-by-value)
+    /// Listen for messages on the given subject.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id)
         : AbstractSubscription(interface, port_id, CanardTransferKindMessage){};
+    /// Listen for the specified transfer kind. Each port and kind accepts one subscription.
     AbstractSubscription(InterfacePtr& interface, CanardPortID port_id, CanardTransferKind kind)
         : port_id(port_id), kind(kind), interface(interface) {
         sub.user_reference = static_cast<void*>(this);
@@ -1064,6 +1031,7 @@ public:
     };
     // NOLINTEND(modernize-pass-by-value)
 
+    /// Build a hardware acceptance filter for this subscription and local node ID.
     CanardFilter make_filter(CanardNodeID node_id) override{
         CanardFilter out = {};
 
@@ -1131,26 +1099,36 @@ public:
 #include <uavcan/_register/List_1_0.hpp>
 #include <uavcan/_register/Name_1_0.h>
 
+/// Request payload for uavcan.register.Access.1.0.
 using RegisterAccessRequest = uavcan_register_Access_Request_1_0;
+/// Response payload for uavcan.register.Access.1.0.
 using RegisterAccessResponse = uavcan_register_Access_Response_1_0;
+/// Request payload for uavcan.register.List.1.0.
 using RegisterListRequest = uavcan_register_List_Request_1_0;
+/// Response payload for uavcan.register.List.1.0.
 using RegisterListResponse = uavcan_register_List_Response_1_0;
 
+/// Read or write one register. Return the resulting value and set the writable and persistence flags.
 using RegisterCallback = std::function<void(
     const uavcan_register_Value_1_0&,
     uavcan_register_Value_1_0&,
     RegisterAccessResponse&
 )>;
+/// Register name paired with a callback. The callback receives the proposed value, output value and response flags.
 using RegisterDefinition = std::pair<std::string, RegisterCallback>;
 
-// Non-owning opt-in storage. Names and callback must outlive the handler.
+/// Non-owning register table. The name array and callback must outlive the handler.
 template<size_t N>
 struct StaticRegisters {
+    /// Names in register-list order. Each name must fit in 255 bytes.
     const std::array<std::string_view, N>& names;
+    /// Handle a register by index. Always fill the current value and set the permission flags.
     void (*callback)(size_t, const uavcan_register_Value_1_0&,
                      uavcan_register_Value_1_0&, RegisterAccessResponse&);
 };
 
+/// Serve the standard List and Access services for N registers. Use unique names of 1 to 255 bytes.
+/// An empty input requests a read. Return the actual value for both reads and writes.
 template<size_t N, typename Storage = std::array<RegisterDefinition, N>>
 class RegistersHandler:
         public AbstractSubscription<RegisterListRequest>,
@@ -1162,6 +1140,7 @@ private:
         else return registers[index].first;
     }
 public:
+    /// Move the register table into the handler and start listening on the given interface.
     RegistersHandler(Storage&& registers_list, InterfacePtr interface):
         AbstractSubscription<RegisterListRequest>(
             interface,
@@ -1176,6 +1155,7 @@ public:
         registers(std::move(registers_list))
     {}
 
+    /// Combine acceptance filters for List and Access requests to the local node.
     virtual CanardFilter make_filter(CanardNodeID node_id) override {
         CanardFilter access_filter = AbstractSubscription<RegisterAccessRequest>::make_filter(node_id);
         CanardFilter list_filter = AbstractSubscription<RegisterListRequest>::make_filter(node_id);
@@ -1245,6 +1225,7 @@ static constexpr uint8_t REGISTER_BIT_TAG = 3U;
 static constexpr uint8_t REGISTER_REAL32_TAG = 13U;
 static constexpr uint8_t REGISTER_NATURAL32_TAG = 9U;
 
+/// Read the first Bit element. Return false and leave the output unchanged for a different type or empty array.
 inline bool parse_register_bit(const uavcan_register_Value_1_0& value, bool& parsed) {
     if (value._tag_ != REGISTER_BIT_TAG || value.bit.value.count == 0) {
         return false;
@@ -1253,6 +1234,7 @@ inline bool parse_register_bit(const uavcan_register_Value_1_0& value, bool& par
     return true;
 }
 
+/// Read the first Real32 element. Return false and leave the output unchanged for a different type or empty array.
 inline bool parse_register_real32(const uavcan_register_Value_1_0& value, float& parsed) {
     if (value._tag_ != REGISTER_REAL32_TAG || value.real32.value.count == 0) {
         return false;
@@ -1261,6 +1243,7 @@ inline bool parse_register_real32(const uavcan_register_Value_1_0& value, float&
     return true;
 }
 
+/// Read the first Integer32 element. Return false and leave the output unchanged for a different type or empty array.
 inline bool parse_register_integer32(const uavcan_register_Value_1_0& value, int32_t& parsed) {
     if (value._tag_ != REGISTER_INTEGER32_TAG || value.integer32.value.count == 0) {
         return false;
@@ -1269,6 +1252,7 @@ inline bool parse_register_integer32(const uavcan_register_Value_1_0& value, int
     return true;
 }
 
+/// Read the first Natural32 element. Return false and leave the output unchanged for a different type or empty array.
 inline bool parse_register_natural32(const uavcan_register_Value_1_0& value, uint32_t& parsed) {
     if (value._tag_ != REGISTER_NATURAL32_TAG || value.natural32.value.count == 0) {
         return false;
@@ -1277,30 +1261,35 @@ inline bool parse_register_natural32(const uavcan_register_Value_1_0& value, uin
     return true;
 }
 
+/// Set the returned register value to a single Bit element.
 inline void fill_register_bit(uavcan_register_Value_1_0& out, bool value) {
     out._tag_ = REGISTER_BIT_TAG;
     out.bit.value.bitpacked[0] = value;
     out.bit.value.count = 1;
 }
 
+/// Set the returned register value to a single Real32 element.
 inline void fill_register_real32(uavcan_register_Value_1_0& out, float value) {
     out._tag_ = REGISTER_REAL32_TAG;
     out.real32.value.elements[0] = value;
     out.real32.value.count = 1;
 }
 
+/// Set the returned register value to a single Integer32 element.
 inline void fill_register_integer32(uavcan_register_Value_1_0& out, int32_t value) {
     out._tag_ = REGISTER_INTEGER32_TAG;
     out.integer32.value.elements[0] = value;
     out.integer32.value.count = 1;
 }
 
+/// Set the returned register value to a single Natural32 element.
 inline void fill_register_natural32(uavcan_register_Value_1_0& out, uint32_t value) {
     out._tag_ = REGISTER_NATURAL32_TAG;
     out.natural32.value.elements[0] = value;
     out.natural32.value.count = 1;
 }
 
+/// Copy a byte string to the output register. The caller must limit the value to 256 bytes.
 inline void fill_register_string(uavcan_register_Value_1_0& out, std::string_view value) {
     out._tag_ = REGISTER_STRING_TAG;
     memcpy(out._string.value.elements, value.data(), value.size());
@@ -1313,6 +1302,8 @@ inline void fill_register_string(uavcan_register_Value_1_0& out, std::string_vie
 #include <map>
 
 
+/// Callback-based register client for one remote node. Override both typed handlers before using it.
+/// Do not share the Access response port with another client on this interface.
 class RegistersProxy: public AbstractSubscription<RegisterAccessResponse> {
 private:
     std::map<CanardTransferID, std::tuple<std::string, uint64_t>> transfer_map;
@@ -1371,6 +1362,7 @@ private:
 #endif
 
 public:
+    /// Subscribe to Access responses for the target node.
     RegistersProxy(
         InterfacePtr interface,
         CanardNodeID target_node_id
@@ -1383,14 +1375,17 @@ public:
         target_node_id(target_node_id)
     {}
 
+    /// Count tracked requests. Expired entries are cleaned when a new request is sent.
     size_t pending_requests() {
         return transfer_map.size();
     }
 
+    /// Request a Real32 register. Supply a value for a write or omit it for a read.
     void request_real32_value(const std::string& name, std::optional<float> value = std::nullopt) {
         request_generic<float>(name, value, &fill_register_real32);
     }
 
+    /// Request a Natural32 register. Supply a value for a write or omit it for a read.
     void request_natural32_value(const std::string& name, std::optional<uint32_t> value = std::nullopt) {
         request_generic<uint32_t>(name, value, &fill_register_natural32);
     }
@@ -1417,7 +1412,9 @@ public:
         transfer_map.erase(key);
     };
 
+    /// Handle a Real32 reply. Copy the name and transfer metadata if needed after returning.
     virtual void handle_float32(const std::string& name, float value, CanardRxTransfer* transfer) = 0;
+    /// Handle a Natural32 reply. Copy the name and transfer metadata if needed after returning.
     virtual void handle_natural32(const std::string& name, uint32_t value, CanardRxTransfer* transfer) = 0;
 };
 
@@ -1452,6 +1449,8 @@ micros_t micros_64();
 #define micros_64 micros
 #endif
 
+/// STM32 node with heartbeat, node information and register services.
+/// Template arguments specify transmit capacity in frames, restart delay in milliseconds and register count.
 template<size_t QUEUE_SIZE, millis_t DELAY_ON_ERROR, size_t REGISTERS_COUNT>
 class EmbeddedCyphal: public CyphalInterface {
 protected:
@@ -1555,6 +1554,7 @@ protected:
     }
 
 public:
+    /// Construct from an FDCAN handle, local ID, node name and register table. The longer overload accepts version metadata.
     explicit EmbeddedCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -1573,6 +1573,7 @@ public:
         )
     {}
 
+    /// Provide protocol, hardware and software versions and a software revision for GetInfo replies.
     explicit EmbeddedCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -1614,14 +1615,17 @@ public:
         detach_provider();
     }
 
+    /// Set the mode advertised in the next heartbeat using a uavcan.node.Mode value.
     void set_mode(uint8_t mode) {
         _mode = mode;
     }
 
+    /// Set the health advertised in the next heartbeat using a uavcan.node.Health value.
     void set_status(uint8_t status) {
         _health_status = status;
     }
 
+    /// Call frequently from the main loop to service CAN, application reporting and heartbeat publication.
     __attribute__((hot, flatten)) void cyphal_loop() {
         if (_is_cyphal_on) {
             loop();
@@ -1642,6 +1646,7 @@ public:
         }
     }
 
+    /// Override to configure receive filters and install application subscriptions before FDCAN starts.
     virtual void setup_subscriptions() {
         HAL_FDCAN_ConfigGlobalFilter(
             this->hfdcan,
@@ -1655,10 +1660,12 @@ public:
     #pragma GCC diagnostic push
     #pragma GCC diagnostic ignored "-Wunused-parameter"
     // NOTE: <current_t> parameter required by the interface, but not used in this implementation
+    /// Override for periodic publishing. The argument is the current millisecond counter.
     virtual void in_loop_reporting(millis_t current_t) {
     #pragma GCC diagnostic pop
     }
 
+    /// Install subscriptions, start FDCAN and enter operational mode. Call once after constructing with make_cyphal().
     void begin() {
         finish_cyphal_setup();
         set_mode(uavcan_node_Mode_1_0_OPERATIONAL);
@@ -1667,12 +1674,14 @@ public:
 
 
 #ifdef ARDUINO
+/// Arduino STM32 node. Pass the number of application registers as the template argument.
 template<size_t REGISTERS_COUNT = 0>
 class ArduinoCyphal : public EmbeddedCyphal<128, 500, REGISTERS_COUNT> {
 private:
     using Base = EmbeddedCyphal<128, 500, REGISTERS_COUNT>;
 
 public:
+    /// Use an initialized FDCAN handle and a distinct node ID. Supply a node name and register table as needed.
     explicit ArduinoCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -1687,6 +1696,7 @@ public:
         )
     {}
 
+    /// Accept data frames in RX FIFO 0. Call this base implementation before adding sketch subscriptions.
     void setup_subscriptions() override {
         HAL_IMPORTANT(HAL_FDCAN_ConfigGlobalFilter(
             this->hfdcan,

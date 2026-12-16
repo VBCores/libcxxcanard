@@ -6,7 +6,7 @@ SHELL = bash
 .ONESHELL:
 .SHELLFLAGS += -e
 
-.PHONY: help format lint validate arduino-lib docs build
+.PHONY: help format lint validate arduino-lib arduino-pack arduino-check docs build
 
 help:  ## Показать это сообщение
 	@egrep -h '\s##\s' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -19,12 +19,19 @@ lint:  ## Запустить анализаторы и линтеры
 
 validate: format lint
 
-arduino-lib:  ## Собрать файлы для arduino
+arduino-lib: arduino-pack  ## Совместимое имя для arduino-pack
+
+arduino-pack:  ## Обновить Arduino-библиотеку в src
 	python3 arduino_pack.py
 
+arduino-check:  ## Проверить актуальность src без изменения файлов
+	@tmp=$$(mktemp -d) && trap 'rm -rf "$$tmp"' EXIT && \
+	    cp -R src cyphal libs arduino_pack.py arduino_build.json "$$tmp/" && \
+	    python3 "$$tmp/arduino_pack.py" >/dev/null && \
+	    diff -qr src "$$tmp/src" || { echo "Arduino check failed. Run make arduino-pack to refresh src."; exit 1; }
+
 docs:  ## Собрать документацию
-	cd docs
-	make html
+	$(MAKE) -C docs html
 
 host-docs:  ## <dev only> Захостить документация на 8000 порту
 	cd docs/_build/html

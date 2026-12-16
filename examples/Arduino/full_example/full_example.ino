@@ -1,5 +1,7 @@
 #include <VBCoreG4_arduino_system.h>
 #include <cyphal.h>
+#include <algorithm>
+#include <cstring>
 #include <cyphal_common_types.hpp>
 
 #include <voltbro/echo/echo_msg_1_0.hpp>
@@ -25,19 +27,15 @@ void fill_string(uavcan_primitive_String_1_0& out, const char* text) {
   out.value.count = size;
 }
 
-void copy_string(uavcan_primitive_String_1_0& out, const uavcan_primitive_String_1_0& in) {
-  const size_t size = std::min<size_t>(in.value.count, sizeof(out.value.elements));
-  memcpy(out.value.elements, in.value.elements, size);
-  out.value.count = size;
-}
-
 std::array<RegisterDefinition, 3> make_registers() {
   return {{
-    {"telemetry.enabled", [](const uavcan_register_Value_1_0& in, uavcan_register_Value_1_0& out, RegisterAccessResponse&) {
+    {"telemetry.enabled", [](const uavcan_register_Value_1_0& in, uavcan_register_Value_1_0& out, RegisterAccessResponse& response) {
+      response._mutable = true;
       parse_register_bit(in, telemetry_enabled);
       fill_register_bit(out, telemetry_enabled);
     }},
-    {"control.gain", [](const uavcan_register_Value_1_0& in, uavcan_register_Value_1_0& out, RegisterAccessResponse&) {
+    {"control.gain", [](const uavcan_register_Value_1_0& in, uavcan_register_Value_1_0& out, RegisterAccessResponse& response) {
+      response._mutable = true;
       parse_register_real32(in, gain);
       fill_register_real32(out, gain);
     }},
@@ -86,7 +84,7 @@ private:
 
   void handler(const EchoRequest& request, CanardRxTransfer* transfer) override {
     EchoResponse response{};
-    copy_string(response.pong, request.ping);
+    response.pong = request.ping;
     interface->send_response(&response, transfer);
   }
 };
@@ -124,7 +122,7 @@ private:
         return;
       }
 
-      UInt32 natural_msg = {.value = static_cast<uint32_t>(current_t * gain)};
+      UInt32 natural_msg{static_cast<uint32_t>(current_t * gain)};
       send_msg(
         &natural_msg,
         NATURAL32_TX_PORT_ID,

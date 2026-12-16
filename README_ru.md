@@ -15,18 +15,15 @@
 - `cyphal_common_types.hpp` дает короткие алиасы: `UInt32`, `Float32`, `CyphalString`, `Bytes`, `Empty` и др.
   В non-Arduino сборках также есть `String` как алиас для `CyphalString`; в Arduino остается штатный `String`.
 
+Установите Doxygen. [Руководство пользователя](docs/index.rst) можно собрать локально в виртуальном окружении командой `python -m pip install -r docs/requirements.txt && make docs`. Откройте `docs/_build/html/index.html`.
+
 ## Платформы
 
 ### Arduino
 
-Arduino использует упакованную библиотеку из `src/`. После изменения headers или
-генерируемых include обновите пакет:
+Arduino использует готовую библиотеку в `src/`. Команда `make arduino-check` проверяет, изменит ли повторная упаковка файлы в `src/`. Она не меняет рабочие файлы. Чтобы обновить пакет, выполните `make arduino-pack`. Прежнее имя `make arduino-lib` также работает.
 
-```sh
-make arduino-lib
-```
-
-Скетчи лежат в [examples/Arduino](examples/Arduino/README.md). Минимальная
+Скетчи лежат в [examples/Arduino](examples/Arduino/README_ru.md). Минимальная
 форма:
 
 ```cpp
@@ -59,7 +56,7 @@ void loop() {
 ### Linux / CMake
 
 Linux использует SocketCAN через `cyphal/providers/LinuxCAN.h`. Примеры в
-[examples/Linux](examples/Linux/README.md) - обычные CMake executables; там же
+[examples/Linux](examples/Linux/README_ru.md) - обычные CMake executables; там же
 показано, как подключить `libcxxcanard` и DSDL-репозитории проекта.
 
 Нужно:
@@ -85,15 +82,13 @@ target_include_directories(app PRIVATE
 cyphal_add_dsdl_types(app
     TYPE_REPOS
         ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/public_regulated_data_types
-        ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/voltbro_types
+        ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/voltbro
 )
 ```
 
 ### STM32 HAL
 
-Bare-metal STM32 проекты используют `cyphal/providers/G4CAN.h` напрямую.
-Папка под такие примеры зарезервирована в
-[examples/STM32HAL](examples/STM32HAL/README.md).
+См. [пример эхо на STM32G4](examples/STM32HAL/README_ru.md) с провайдером `G4CAN`.
 
 ## Callback-Style Subscribe
 
@@ -197,9 +192,9 @@ void on_echo_request(const EchoRequest& request, CanardRxTransfer* transfer) {
 
 ## Примеры
 
-- [Arduino examples](examples/Arduino/README.md): минимальный message echo, минимальный service echo и полный embedded node.
-- [Linux examples](examples/Linux/README.md): SocketCAN peers, которые говорят с Arduino sketches.
-- [STM32 HAL examples](examples/STM32HAL/README.md): заготовка для direct HAL проектов.
+- [Arduino examples](examples/Arduino/README_ru.md): минимальный message echo, минимальный service echo и полный embedded node.
+- [Linux examples](examples/Linux/README_ru.md): SocketCAN peers, которые говорят с Arduino sketches.
+- [STM32 HAL examples](examples/STM32HAL/README_ru.md): возврат сообщения через STM32G4 HAL.
 
 ## Работа с транспортом с ограничениями
 

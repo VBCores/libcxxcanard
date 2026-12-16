@@ -1,131 +1,56 @@
-Linux And SocketCAN
-===================
+First exchange on Linux
+=======================
 
-Provider
---------
+:doc:`Build the examples <installation>` and run the commands below from
+the library directory. Each program takes a SocketCAN interface name.
+A virtual CAN interface connects processes on the same host.
 
-Linux projects use ``LinuxCAN``. The handler argument is the SocketCAN interface
-name, for example ``can0`` or ``vcan1.3``.
+1. Prepare the bus
+------------------
 
-.. code-block:: cpp
+Skip this step if ``vcan0`` already exists and is up. To create a
+temporary interface, use the Linux ``iproute2`` tools.
 
-   UtilityConfig utilities(
-       _micros_64,
-       []() {
-           std::cerr << "Cyphal error" << std::endl;
-           std::exit(1);
-       }
-   );
+.. code-block:: bash
 
-   auto interface = CyphalInterface::create_heap<LinuxCAN, SystemAllocator>(
-       42,
-       "vcan1.3",
-       64,
-       utilities
-   );
+   sudo modprobe vcan
+   sudo ip link add dev vcan0 type vcan
+   sudo ip link set vcan0 up
+   ip link show vcan0
 
-Manual loop
------------
+2. Start the server
+-------------------
 
-The simplest integration is a normal loop:
+In the first terminal run the following command and leave it running.
 
-.. code-block:: cpp
+.. code-block:: bash
 
-   while (running) {
-       interface->loop();
-   }
+   ./build/linux/echo_server vcan0
 
-This processes RX and TX in the current thread.
+Node 2 answers messages and service requests. This is the entire server.
 
-Threaded loop
--------------
+.. literalinclude:: ../examples/Linux/echo_server.cpp
+   :language: cpp
 
-For Linux only, ``CyphalInterface`` can run RX and TX processing in background
-threads:
+3. Send a message and call a service
+------------------------------------
 
-.. code-block:: cpp
+In another terminal, run one client at a time. Both use node 42.
 
-   interface->start_threads();
+.. code-block:: bash
 
-After that, subscription handlers are called from the RX thread and queued
-transfers are flushed from the TX thread. The interface destructor stops the
-threads; call ``stop_all_threads()`` explicitly when a deterministic shutdown
-point is useful.
+   ./build/linux/simple_echo vcan0
+   ./build/linux/service_echo vcan0
 
-With ``CyphalAsync``, ``loop()`` also dispatches asynchronous completions.
-On Linux, ``start_threads()`` starts a third worker for continuations and
-deadlines. To dispatch on your own event loop, use
-``start_threads(50, AsyncDispatch::Manual)`` and call ``poll()`` there.
-Ordinary subscriptions still run on RX. Stop the workers from the owning
-thread before switching modes.
+Expect ``simple_echo ok`` with a number, then ``Echo returned service hil``.
+The first program sends a number on subject 5000 and checks the value
+received on 5001. The second sends a request directly to node 2 on
+service 101. Stop the server with Ctrl+C.
 
-Ping-pong example
------------------
+If the client times out, check that the server is running on the same
+interface. The clients default to ``vcan1.3`` when you omit the argument.
+Use ``candump vcan0`` from can-utils to watch traffic. On a physical
+bus use a CAN FD interface with matching nominal and data bit rates,
+and give every running node a distinct ID.
 
-This example sends the first ``Natural32`` ping, then sends the next ping from
-the response handler:
-
-.. code-block:: cpp
-
-   #include <cstdlib>
-   #include <iostream>
-   #include <memory>
-
-   #include <cyphal/allocators/sys/sys_allocator.h>
-   #include <cyphal/cyphal.h>
-   #include <cyphal/providers/LinuxCAN.h>
-   #include <cyphal/subscriptions/subscription.h>
-
-   #include <uavcan/primitive/scalar/Natural32_1_0.hpp>
-
-   using Natural32 = uavcan_primitive_scalar_Natural32_1_0;
-
-   constexpr CanardPortID PING_PORT_ID = 5000;
-   constexpr CanardPortID PONG_PORT_ID = 5001;
-
-   class Natural32PingPong : public AbstractSubscription<Natural32> {
-   public:
-       Natural32PingPong(InterfacePtr& interface)
-           : AbstractSubscription<Natural32>(interface, PONG_PORT_ID),
-             interface(interface) {}
-
-   private:
-       InterfacePtr interface;
-       CanardTransferID transfer_id = 0;
-
-       void handler(const Natural32& msg, CanardRxTransfer*) override {
-           std::cout << "pong=" << msg.value << std::endl;
-
-           Natural32 ping{};
-           ping.value = msg.value + 1;
-           interface->send_msg(&ping, PING_PORT_ID, &transfer_id);
-       }
-   };
-
-   int main() {
-       UtilityConfig utilities(
-           _micros_64,
-           []() {
-               std::cerr << "Cyphal error" << std::endl;
-               std::exit(1);
-           }
-       );
-
-       auto interface = CyphalInterface::create_heap<LinuxCAN, SystemAllocator>(
-           42,
-           "vcan1.3",
-           64,
-           utilities
-       );
-       InterfacePtr interface_ref = interface;
-
-       Natural32PingPong ping_pong(interface_ref);
-
-       CanardTransferID transfer_id = 0;
-       Natural32 first_ping{};
-       first_ping.value = 1;
-       interface->send_msg(&first_ping, PING_PORT_ID, &transfer_id);
-
-       interface->start_threads();
-   }
-
+See :doc:`messages` for manual polling and :doc:`services` for the client.

@@ -14,26 +14,36 @@
 #include <uavcan/_register/List_1_0.hpp>
 #include <uavcan/_register/Name_1_0.h>
 
+/// Request payload for uavcan.register.Access.1.0.
 using RegisterAccessRequest = uavcan_register_Access_Request_1_0;
+/// Response payload for uavcan.register.Access.1.0.
 using RegisterAccessResponse = uavcan_register_Access_Response_1_0;
+/// Request payload for uavcan.register.List.1.0.
 using RegisterListRequest = uavcan_register_List_Request_1_0;
+/// Response payload for uavcan.register.List.1.0.
 using RegisterListResponse = uavcan_register_List_Response_1_0;
 
+/// Read or write one register. Return the resulting value and set the writable and persistence flags.
 using RegisterCallback = std::function<void(
     const uavcan_register_Value_1_0&,
     uavcan_register_Value_1_0&,
     RegisterAccessResponse&
 )>;
+/// Register name paired with a callback. The callback receives the proposed value, output value and response flags.
 using RegisterDefinition = std::pair<std::string, RegisterCallback>;
 
-// Non-owning opt-in storage. Names and callback must outlive the handler.
+/// Non-owning register table. The name array and callback must outlive the handler.
 template<size_t N>
 struct StaticRegisters {
+    /// Names in register-list order. Each name must fit in 255 bytes.
     const std::array<std::string_view, N>& names;
+    /// Handle a register by index. Always fill the current value and set the permission flags.
     void (*callback)(size_t, const uavcan_register_Value_1_0&,
                      uavcan_register_Value_1_0&, RegisterAccessResponse&);
 };
 
+/// Serve the standard List and Access services for N registers. Use unique names of 1 to 255 bytes.
+/// An empty input requests a read. Return the actual value for both reads and writes.
 template<size_t N, typename Storage = std::array<RegisterDefinition, N>>
 class RegistersHandler:
         public AbstractSubscription<RegisterListRequest>,
@@ -45,6 +55,7 @@ private:
         else return registers[index].first;
     }
 public:
+    /// Move the register table into the handler and start listening on the given interface.
     RegistersHandler(Storage&& registers_list, InterfacePtr interface):
         AbstractSubscription<RegisterListRequest>(
             interface,
@@ -59,6 +70,7 @@ public:
         registers(std::move(registers_list))
     {}
 
+    /// Combine acceptance filters for List and Access requests to the local node.
     virtual CanardFilter make_filter(CanardNodeID node_id) override {
         CanardFilter access_filter = AbstractSubscription<RegisterAccessRequest>::make_filter(node_id);
         CanardFilter list_filter = AbstractSubscription<RegisterListRequest>::make_filter(node_id);

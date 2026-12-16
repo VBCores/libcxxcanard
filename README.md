@@ -15,16 +15,13 @@ The current high-level API is:
 - `cyphal_common_types.hpp` provides short aliases such as `UInt32`, `Float32`, `CyphalString`, `Bytes`, and `Empty`.
   Non-Arduino builds also expose `String` as an alias for `CyphalString`; Arduino keeps its own `String`.
 
+Install Doxygen, then build the [user guide](docs/index.rst) in a virtual environment with `python -m pip install -r docs/requirements.txt && make docs`. Open `docs/_build/html/index.html`.
+
 ## Platform Notes
 
 ### Arduino
 
-Arduino uses the packed library in `src/`. Regenerate it after changing library
-headers or generated type includes:
-
-```sh
-make arduino-lib
-```
+Arduino uses the bundled library in `src/`. Run `make arduino-check` to check whether repacking would change any files in `src/`. The check leaves the working tree untouched. Run `make arduino-pack` to update the package. The previous name `make arduino-lib` still works.
 
 Open the sketches from [examples/Arduino](examples/Arduino/README.md). The
 minimal path is:
@@ -85,15 +82,13 @@ target_include_directories(app PRIVATE
 cyphal_add_dsdl_types(app
     TYPE_REPOS
         ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/public_regulated_data_types
-        ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/voltbro_types
+        ${CMAKE_CURRENT_SOURCE_DIR}/cyphal_types/voltbro
 )
 ```
 
 ### STM32 HAL
 
-Bare-metal STM32 projects use `cyphal/providers/G4CAN.h` directly. The
-platform-specific example folder is reserved at
-[examples/STM32HAL](examples/STM32HAL/README.md).
+See the [STM32G4 message echo](examples/STM32HAL/README.md) using `G4CAN`.
 
 ## Callback-Style Subscribe
 
@@ -199,7 +194,7 @@ void on_echo_request(const EchoRequest& request, CanardRxTransfer* transfer) {
 
 - [Arduino examples](examples/Arduino/README.md): minimal message echo, minimal service echo, and full embedded node.
 - [Linux examples](examples/Linux/README.md): SocketCAN peers that talk to the Arduino sketches.
-- [STM32 HAL examples](examples/STM32HAL/README.md): placeholder for direct HAL projects.
+- [STM32 HAL examples](examples/STM32HAL/README.md): message echo with STM32G4 HAL.
 
 ## Bounded transport servicing
 

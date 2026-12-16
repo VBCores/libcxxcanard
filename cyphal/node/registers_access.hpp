@@ -8,6 +8,8 @@
 #include <cyphal/node/registers_handler.hpp>
 #include <cyphal/node/registers_utils.hpp>
 
+/// Callback-based register client for one remote node. Override both typed handlers before using it.
+/// Do not share the Access response port with another client on this interface.
 class RegistersProxy: public AbstractSubscription<RegisterAccessResponse> {
 private:
     std::map<CanardTransferID, std::tuple<std::string, uint64_t>> transfer_map;
@@ -66,6 +68,7 @@ private:
 #endif
 
 public:
+    /// Subscribe to Access responses for the target node.
     RegistersProxy(
         InterfacePtr interface,
         CanardNodeID target_node_id
@@ -78,14 +81,17 @@ public:
         target_node_id(target_node_id)
     {}
 
+    /// Count tracked requests. Expired entries are cleaned when a new request is sent.
     size_t pending_requests() {
         return transfer_map.size();
     }
 
+    /// Request a Real32 register. Supply a value for a write or omit it for a read.
     void request_real32_value(const std::string& name, std::optional<float> value = std::nullopt) {
         request_generic<float>(name, value, &fill_register_real32);
     }
 
+    /// Request a Natural32 register. Supply a value for a write or omit it for a read.
     void request_natural32_value(const std::string& name, std::optional<uint32_t> value = std::nullopt) {
         request_generic<uint32_t>(name, value, &fill_register_natural32);
     }
@@ -112,6 +118,8 @@ public:
         transfer_map.erase(key);
     };
 
+    /// Handle a Real32 reply. Copy the name and transfer metadata if needed after returning.
     virtual void handle_float32(const std::string& name, float value, CanardRxTransfer* transfer) = 0;
+    /// Handle a Natural32 reply. Copy the name and transfer metadata if needed after returning.
     virtual void handle_natural32(const std::string& name, uint32_t value, CanardRxTransfer* transfer) = 0;
 };

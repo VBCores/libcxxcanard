@@ -12,11 +12,10 @@
 #include "cyphal/types.hpp"
 #include "providers/provider.h"
 
-constexpr uint64_t DEFAULT_TIMEOUT_MICROS = 1000000;  // 1 sec
+/// Default time to transmit a queued transfer, in microseconds.
+constexpr uint64_t DEFAULT_TIMEOUT_MICROS = 1000000;
 
-/**
- * Основной класс со всей функциональностью. Это единственный класс непостредственно из этой библиотеки, экземплляр которого надо создать.
- */
+/// Listener for completed incoming transfers.
 using TransferListener = IListener<CanardRxTransfer*>;
 
 inline void delete_provider(AbstractCANProvider* provider) {
@@ -30,6 +29,8 @@ void destroy_provider(AbstractCANProvider* provider) {
 
 using ProviderPtr = std::unique_ptr<AbstractCANProvider, void (*)(AbstractCANProvider*)>;
 
+/// A Cyphal/CAN node. Use create_heap() for shared ownership or create_bss() for caller-owned storage.
+/// Configure subscriptions before starting background transport.
 class CyphalInterface : public std::enable_shared_from_this<CyphalInterface> {
 private:
     const CanardNodeID node_id;
@@ -116,10 +117,7 @@ protected:
     void clear_callback_subscriptions();
 
 public:
-    /**
-     * Конструктор, позволяющий самому инициализировать AbstractCANProvider.
-     * Не рекомендуется к использованию, **всегда** предпочитайте `create_bss` / `create_heap`.
-    */
+    // For custom providers. Applications normally use create_bss() or create_heap().
     CyphalInterface(
         CanardNodeID node_id,
         const UtilityConfig& config,
@@ -130,16 +128,14 @@ public:
         {};
     virtual ~CyphalInterface();
 
-    /**
-     * Инициализировать CyphalInterface в глобальной памяти (.bss), не использует кучу.
-     *
-     * @param buffer Буффер размера `sizeof(CyphalInterface) + sizeof(выбранный_провайдер) + sizeof(выбранный_аллокатор)`
-     * @param node_id ID текущей ноды
-     * @param handler Низкоуровневый интерфейс CAN. Для linux просто строка "can0"/"can1". Для stm32 - обычно `&hfdcan1`.
-     * @param queue_len Размер очереди сообщений
-     * @param args Variadic параметры, которые будут переданы в provider.
-     * @param config Ссылка на UtilityConfig.
-    */
+    /// Construct the node in aligned caller-owned storage. Keep it alive until destruction.
+    /// @param buffer Space for the allocator, provider and interface, in that order.
+    /// @param node_id Unique local node ID in the range 0 to 127.
+    /// @param handler SocketCAN interface name or STM32 FDCAN handle.
+    /// @param queue_len Transmit capacity in CAN frames.
+    /// @param config Monotonic clock and error handler.
+    /// @param args Additional allocator arguments, such as a memory arena.
+    /// @return A pointer into the buffer. Do not call delete on it.
     template <typename Provider, class Allocator, class... Args>
     static CyphalInterface* create_bss(
         std::byte* buffer,
@@ -152,16 +148,12 @@ public:
         return create_bss_impl<CyphalInterface, Provider, Allocator, Args...>(
             buffer, node_id, handler, queue_len, config, std::forward<Args>(args)...);
     }
-    /**
-     * Инициализировать CyphalInterface на куче. Гораздо удобнее чем .bss, выделяет память только на старте программы и столько же сколько и `create_bss`,
-     * поэтому если можете пользоваться кучей - пользуйтесь этим методом.
-     *
-     * @param node_id ID текущей ноды
-     * @param handler Низкоуровневый интерфейс CAN. Для linux просто строка "can0"/"can1". Для stm32 - обычно `&hfdcan1`.
-     * @param queue_len Размер очереди сообщений
-     * @param args Variadic параметры, которые будут переданы в provider.
-     * @param config Ссылка на UtilityConfig.
-    */
+    /// Create a node with shared ownership.
+    /// @param node_id Unique local node ID in the range 0 to 127.
+    /// @param handler SocketCAN interface name or STM32 FDCAN handle.
+    /// @param queue_len Maximum number of CAN frames queued for transmission.
+    /// @param args Additional allocator arguments.
+    /// @param config Clock and error callbacks. Linux applications can use DEFAULT_CONFIG.
     template <typename Provider, class Allocator, class... Args>
     static std::shared_ptr<CyphalInterface> create_heap(
         CanardNodeID node_id,
@@ -174,25 +166,20 @@ public:
             node_id, handler, queue_len, std::forward<Args>(args)..., config);
     }
 
+    /// Return the clock and error callbacks for this node.
     const UtilityConfig& get_utilities() const {
         return utilities;
     }
-    /**
-     * Проверка, инициализирован ли интерфейс (должна быть всегда `true`, если вы использовали `create_...`).
-    */
+    /// Return whether a provider is attached. This does not test remote connectivity.
     bool is_up() { return bool(provider); }
-    /**
-    * Количество FDCAN-сообщений в очереди на отправку.
-    */
+    /// Return the number of queued CAN frames, including frames of multi-frame transfers.
     size_t queue_size() {
         provider->lock_canard();
         size_t answer = provider->queue.size;
         provider->unlock_canard();
         return answer;
     }
-    /**
-    * Очистить очередь на отправку
-    */
+    /// Discard unsent frames. Frames already passed to the controller cannot be recalled.
     void clear_queue() {
         provider->clear_queue();
     }
@@ -206,9 +193,7 @@ public:
      * only after reset() completes; subscriptions and node configuration are retained.
      */
     void reset() { provider->allocator->reset(); }
-    /**
-    * Есть ли еще не отправленные фреймы?
-    */
+    /// Return true while the local transmit queue contains frames.
     bool has_unsent_frames() {
         if (!provider) {
             return false;
@@ -218,9 +203,7 @@ public:
         provider->unlock_canard();
         return answer;
     }
-    /**
-    * Прокрутить логику обработки исходящих сообщений *один раз*.
-    */
+    /// Service the transmit queue once, for example during shutdown. May send several frames.
     void process_tx_once() {  // needed for finalization of the whole program
         if (!provider) {
             return;
@@ -228,21 +211,23 @@ public:
         provider->process_canard_tx();
     }
 
+    /// Receive frames and run completed transfer callbacks on this thread.
+    /// @param all Pass false to consume at most one frame, which may be part of a larger transfer.
     void process_canard_rx(bool all=true) { provider->process_canard_rx(all); }
+    /// Transmit queued frames until the provider is busy or the queue is empty.
+    /// @param all Pass false to process at most one queue entry, including an expired frame.
     void process_canard_tx(bool all = true) { provider->process_canard_tx(all); }
+    /// Check STM32 FDCAN controller status. Has no effect on Linux.
     void update_fdcan_status() { provider->update_fdcan_status(); }
 
-    /**
-    * Обрабатывать входящие/исходящие сообщения. НЕ бесконечный цикл, характерное использование:
-    * ```
-    * while (...) {
-    *   interface->loop();
-    * }
-    * ```
-    */
+    /// Run one receive and transmit pass, including subscription callbacks. Call repeatedly in manual mode.
+    /// On Linux an idle receive can wait up to 50 ms.
     virtual void loop();
 #ifdef __linux__
+    /// Start Linux receive and transmit workers. Do not call loop() while they are active.
+    /// @param tx_delay_micros Delay between transmit passes in microseconds.
     virtual void start_threads(uint64_t tx_delay_micros = 50);
+    /// Stop Linux workers. Call on the control thread before releasing resources used by callbacks.
     virtual void stop_all_threads();
 #endif
 
@@ -252,6 +237,7 @@ public:
         size_t payload_size,
         const void* payload
     ) const;
+    /// Test whether this port already has a subscription of the given transfer kind.
     bool has_subscription(CanardPortID port_id, CanardTransferKind kind) const;
     void unsubscribe(CanardPortID port_id, CanardTransferKind kind);
     // TEMPLATES
@@ -261,12 +247,17 @@ public:
         CanardTransferKind kind,
         CanardRxSubscription* subscription
     );
+    /// Subscribe to a subject. The typed callback receives a payload reference and a transfer pointer.
+    /// Copy data you need after the callback returns. Register only one callback per port and kind.
     template <typename Func>
     void subscribe(CanardPortID port_id, Func&& callback);
+    /// Subscribe to a message, service request or response. The callback selects the payload type.
     template <typename Func>
     void subscribe(CanardPortID port_id, CanardTransferKind kind, Func&& callback);
+    /// Subscribe to a subject with an explicit payload type, for example for a generic lambda.
     template <typename CyphalPayload, typename Func>
     void subscribe(CanardPortID port_id, Func&& callback);
+    /// Subscribe with an explicit payload type and transfer kind. Include the generated .hpp for that type.
     template <typename CyphalPayload, typename Func>
     void subscribe(CanardPortID port_id, CanardTransferKind kind, Func&& callback);
     template <typename CyphalPayload>
@@ -280,15 +271,12 @@ public:
         uint64_t timeout_delta
     ) const;
 
-    /**
-    * Поставить одно сообщение в очередь на отправку.
-    *
-    * @param obj Указатель на сообщение (cyphal-структура)
-    * @param port PortID назначения
-    * @param transfer_id TransferID - отдельные для каждого port и не забывайте инкрементировать!
-    * @param timeout_delta Таймаут отправки в нс - по умочанию 1с
-    * @param priority Приоритет сообщения
-    */
+    /// Serialize and queue a broadcast message. The payload may be reused after the call.
+    /// @param obj Message to publish.
+    /// @param port Subject ID.
+    /// @param transfer_id Persistent counter for this subject. The call advances it automatically.
+    /// @param timeout_delta Transmission deadline relative to now, in microseconds. Defaults to one second.
+    /// @param priority CAN arbitration priority.
     template <typename ObjType>
     inline void send_msg(
         ObjType* obj,
@@ -297,29 +285,23 @@ public:
         uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS,
         CanardPriority priority = CanardPriorityNominal
     ) const;
-    /**
-    * Отправить ответ на запрос.
-    *
-    * @param obj Указатель на сообщение (cyphal-структура)
-    * @param transfer Структура CanardRxTransfer **полученная вместе с запросом**
-    * @param timeout_delta Таймаут отправки в нс - по умочанию 1с
-    */
+    /// Queue a reply from inside a service request callback.
+    /// @param obj Response payload.
+    /// @param transfer Incoming request metadata, used to address and correlate the reply.
+    /// @param timeout_delta Relative transmission deadline in microseconds.
     template <typename ObjType>
     inline void send_response(
         ObjType* obj,
         CanardRxTransfer* transfer,
         uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS
     ) const;
-    /**
-    * Отправить запрос
-    *
-    * @param obj Указатель на сообщение (cyphal-структура)
-    * @param port PortID назначения
-    * @param transfer_id TransferID - отдельные для каждого port и не забывайте инкрементировать!
-    * @param to_node_id NodeID узла назначения
-    * @param timeout_delta Таймаут отправки в нс - по умочанию 1с
-    * @param priority Приоритет сообщения
-    */
+    /// Queue a service request without waiting for a response. Subscribe to responses first.
+    /// @param obj Request payload.
+    /// @param port Service ID.
+    /// @param transfer_id Counter for this service and destination. The call advances it automatically.
+    /// @param to_node_id Destination node ID.
+    /// @param timeout_delta Relative transmit deadline in microseconds. Set a separate response deadline.
+    /// @param priority CAN arbitration priority.
     template <typename ObjType>
     inline void send_request(
         ObjType* obj,
@@ -330,7 +312,8 @@ public:
         CanardPriority priority = CanardPriorityNominal
     ) const;
 
-    /// True only if the entire request was enqueued. Failure does not consume an ID.
+    /// Queue a service request with a relative transmit deadline in microseconds.
+    /// Return true and advance the five-bit ID only if all frames were queued. No response is awaited.
     template <typename T>
     bool try_send_request(const T* obj, CanardPortID port, CanardTransferID* transfer_id,
                           CanardNodeID target, uint64_t timeout_delta = DEFAULT_TIMEOUT_MICROS,
@@ -346,6 +329,7 @@ public:
         const;
 };
 
+/// Create an embedded node with shared ownership. Forward the arguments to its constructor and call begin() before use.
 template <typename T, typename... Args>
 std::shared_ptr<T> make_cyphal(Args&&... args) {
     static_assert(

@@ -10,17 +10,11 @@ CanFD canfd;
 std::shared_ptr<ArduinoCyphal<>> cyphal;
 
 void echo_handler(const UInt32& msg, CanardRxTransfer*) {
-    Serial.print("received uint32: ");
-    Serial.println(msg.value);
+  Serial.print("received uint32: ");
+  Serial.println(msg.value);
 
-    UInt32 echo_msg = {.value = msg.value};
-
-    static CanardTransferID echo_transfer_id = 0;
-    cyphal->send_msg(
-      &echo_msg,
-      ECHO_TX_PORT_ID,
-      &echo_transfer_id
-    );
+  static CanardTransferID transfer_id = 0;
+  cyphal->send_msg(&msg, ECHO_TX_PORT_ID, &transfer_id);
 }
 
 void setup() {
@@ -31,11 +25,10 @@ void setup() {
   canfd.write_default_params();
   canfd.apply_config();
 
-  //                           fdcan pointer, node id,             name
   cyphal = make_cyphal<ArduinoCyphal<>>(canfd.get_hfdcan(), NODE_ID, "org.voltbro.examples.simple_echo");
   cyphal->subscribe(ECHO_RX_PORT_ID, echo_handler);
   cyphal->begin();
-  
+
   digitalWrite(LED1, HIGH);
 }
 

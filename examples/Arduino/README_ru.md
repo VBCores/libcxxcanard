@@ -1,23 +1,15 @@
-# Arduino Examples
+# Скетчи Arduino для VBCore G4
 
-Это скетчи для VBCore STM32G4 Arduino и используют упакованную библиотеку из `src/`.
-
-## Скетчи
-
-- `simple_echo/simple_echo.ino`: минимальный callback-style echo.
-  Подписывается на `UInt32` на порту `5000` и публикует то же значение на `5001`.
-- `service_echo/service_echo.ino`: минимальный callback-style service.
-  Подписывается на service `101` как `CanardTransferKindRequest` и возвращает
-  строку из request в response.
-- `full_example/full_example.ino`: class-style subscriptions, периодическая
-  telemetry, echo service, node info и registers.
-
-## Сборка
-
-Скомпилировать sketch можно через Arduino CLI или helper для STM32 Arduino:
+Установите STM32duino и VBCoreG4_arduino_system. Из корня libcxxcanard выполните
 
 ```sh
-arduino-cli compile -b STMicroelectronics:stm32:GenG4:pnum=GENERIC_G474RETX examples/Arduino/simple_echo
+arduino-cli compile -b STMicroelectronics:stm32:GenG4:pnum=GENERIC_G474RETX --library "$PWD" examples/Arduino/simple_echo
 ```
 
-Linux примеры в `../Linux` написаны так, чтобы говорить с этими скетчами по CAN.
+Замените последнее имя каталога, чтобы собрать другой скетч. Все скетчи используют узел 2 и Serial на скорости 115200.
+
+- `simple_echo` возвращает значение Natural32 с порта 5000 на 5001.
+- `service_echo` отвечает на запросы Echo на порту 101.
+- `full_example` добавляет к Echo телеметрию на портах 5001 и 5100. Регистры `telemetry.enabled` и `control.gain` доступны для записи. В `natural32.last` можно прочитать последнее значение с порта 5000.
+
+Для проверки запустите [одноимённый Linux-клиент](../Linux/README_ru.md).

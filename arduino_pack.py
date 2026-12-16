@@ -10,7 +10,7 @@ LIBS_DIR = DIR / 'libs'
 
 PRESERVE_OVER_BUILDS = ("nunavut", "reg", "uavcan", "voltbro", "utils.h", "README.md", "cyphal_common_types.hpp")
 
-print(f"Clearing <{LIBS_DIR}>")
+print(f"Clearing <{OUT_DIR}>")
 for entry in OUT_DIR.glob("*"):
     if entry.name in PRESERVE_OVER_BUILDS:
         continue
@@ -72,7 +72,9 @@ def process_file(path):
             yield line_
 
 
-with open(OUT_H, 'w+t') as out_h, open(OUT_CPP, 'w+t') as out_cpp:
+# Match the checkout's line endings so repacking is byte-stable.
+newline = "\r\n" if b"\r\n" in (SRC_DIR / "cyphal.h").read_bytes() else "\n"
+with OUT_H.open("w", encoding="utf8", newline=newline) as out_h, OUT_CPP.open("w", encoding="utf8", newline=newline) as out_cpp:
     out_cpp.write('#include "cyphal.h"\n')
     out_h.write("""
 #pragma once

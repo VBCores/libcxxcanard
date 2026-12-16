@@ -1,85 +1,33 @@
 #include <cyphal/allocators/sys/sys_allocator.h>
-#include <cyphal/cyphal.h>
+#include <cyphal/async_api.hpp>
 #include <cyphal/providers/LinuxCAN.h>
-
 #include <voltbro/echo/echo_service_1_0.hpp>
 
-#include <algorithm>
-#include <cstdlib>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <string>
-#include <unistd.h>
 
-using EchoRequest = voltbro_echo_echo_service_Request_1_0;
-using EchoResponse = voltbro_echo_echo_service_Response_1_0;
+using namespace std::chrono_literals;
 
-constexpr CanardNodeID LOCAL_NODE_ID = 42;
-constexpr CanardNodeID TARGET_NODE_ID = 2;
-constexpr CanardPortID ECHO_SERVICE_PORT_ID = 101;
-constexpr uint64_t TIMEOUT_MS = 5000;
+int main(int argc, char** argv) {
+    auto bus = CyphalAsync::create_heap<LinuxCAN, SystemAllocator>(
+        42, argc > 1 ? argv[1] : "vcan1.3", 64, DEFAULT_CONFIG);
+    bus->start_threads();
 
-template <typename Predicate>
-bool spin_until(CyphalInterface& interface, uint64_t timeout_ms, Predicate&& predicate) {
-    const uint64_t deadline = _micros_64() + (timeout_ms * 1000U);
-    while (_micros_64() < deadline) {
-        interface.loop();
-        if (predicate()) {
-            return true;
-        }
-        usleep(1000);
-    }
-    return false;
-}
+    voltbro_echo_echo_service_Request_1_0 request{};
+    constexpr char text[] = "service hil";
+    request.ping.value.count = sizeof(text) - 1;
+    std::memcpy(request.ping.value.elements, text, request.ping.value.count);
 
-void fill_string(uavcan_primitive_String_1_0& out, const char* text) {
-    const size_t size = std::min(std::strlen(text), sizeof(out.value.elements));
-    std::memcpy(out.value.elements, text, size);
-    out.value.count = size;
-}
-
-std::string to_string(const uavcan_primitive_String_1_0& value) {
-    return std::string(
-        reinterpret_cast<const char*>(value.value.elements),
-        reinterpret_cast<const char*>(value.value.elements) + value.value.count
-    );
-}
-
-int main() {
-    UtilityConfig config(
-        _micros_64,
-        []() {
-            std::cerr << "Cyphal error handler was called" << std::endl;
-            std::exit(1);
-        }
-    );
-    auto interface = CyphalInterface::create_heap<LinuxCAN, SystemAllocator>(
-        LOCAL_NODE_ID,
-        "vcan1.3",
-        64,
-        config
-    );
-
-    bool received = false;
-    std::string response_text;
-    interface->subscribe(ECHO_SERVICE_PORT_ID, CanardTransferKindResponse, [&](const EchoResponse& response, CanardRxTransfer*) {
-        received = true;
-        response_text = to_string(response.pong);
-    });
-
-    CanardTransferID transfer_id = 0;
-    EchoRequest request{};
-    fill_string(request.ping, "service hil");
-    interface->send_request(&request, ECHO_SERVICE_PORT_ID, &transfer_id, TARGET_NODE_ID);
-
-    const bool ok = spin_until(*interface, TIMEOUT_MS, [&]() {
-        return received && !interface->has_unsent_frames();
-    });
-    if (!ok || response_text != "service hil") {
-        std::cerr << "Echo service failed" << std::endl;
+    auto future = bus->call_service(2, 101, request, 5s);
+    auto response = future.get();
+    if (!response) {
+        std::cerr << (future.status() == RequestStatus::Timeout ? "Echo timed out" : "Echo failed") << '\n';
         return 1;
     }
-
-    std::cout << "service_echo ok: " << response_text << std::endl;
-    return 0;
+    const auto& pong = response->pong.value;
+    std::string reply(reinterpret_cast<const char*>(pong.elements), pong.count);
+    std::cout << "Echo returned " << reply << '\n';
+    return reply == text ? 0 : 1;
 }
