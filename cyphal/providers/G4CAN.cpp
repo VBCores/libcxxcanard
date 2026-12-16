@@ -14,7 +14,8 @@ size_t G4CAN::dlc_to_len(uint32_t dlc) {
 
 void G4CAN::can_loop(bool no_tx) {
     process_canard_rx();
-    if (!no_tx) process_canard_tx();
+    if (!no_tx)
+        process_canard_tx();
     update_fdcan_status();
 }
 
@@ -27,7 +28,8 @@ void G4CAN::process_canard_rx(bool all) {
         if (!has_read)
             break;
         accept_rx_frame(frame);
-        if (!all) break;
+        if (!all)
+            break;
     }
 }
 
@@ -91,7 +93,8 @@ int G4CAN::write_frame(const CanardTxQueueItem* ti) {
     return TxHeader.DataLength;
 }
 
-HAL_StatusTypeDef apply_filter(uint32_t filter_index, G4CAN::Handler hfdcan, const CanardFilter& filter) {
+HAL_StatusTypeDef
+apply_filter(uint32_t filter_index, G4CAN::Handler hfdcan, const CanardFilter& filter) {
     FDCAN_FilterTypeDef hw_filter;
     hw_filter.IdType = FDCAN_EXTENDED_ID;
     hw_filter.FilterIndex = filter_index;

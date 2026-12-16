@@ -8,14 +8,8 @@ void AbstractCANProvider::accept_rx_frame(const CanardFrame& frame) {
     CanardRxSubscription* subscription = nullptr;
 
     lock_canard();
-    const int8_t accept_result = canardRxAccept(
-        &canard,
-        utilities.micros_64(),
-        &frame,
-        0,
-        &transfer,
-        &subscription
-    );
+    const int8_t accept_result =
+        canardRxAccept(&canard, utilities.micros_64(), &frame, 0, &transfer, &subscription);
     unlock_canard();
 
     if (accept_result == -CANARD_ERROR_OUT_OF_MEMORY) {
@@ -55,7 +49,9 @@ void AbstractCANProvider::process_canard_tx(bool all) {
         // After the frame is transmitted or if it has timed out while waiting,
         // pop it from the queue and deallocate:
         canard.memory_free(&canard, canardTxPop(&queue, ti));
-        if (!all) break;
+        if (!all) {
+            break;
+        }
     }
 
     unlock_canard();

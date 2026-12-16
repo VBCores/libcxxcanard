@@ -77,7 +77,5 @@ public:
         callback(object, transfer);
     }
 
-    ~CyphalCallbackSubscription() override {
-        interface.unsubscribe(port_id, kind);
-    }
+    ~CyphalCallbackSubscription() override { interface.unsubscribe(port_id, kind); }
 };

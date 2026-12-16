@@ -32,7 +32,7 @@ void O1Allocator::align_self(size_t size) {
     }
 
     arena_size = size;
-    reset();
+    O1Allocator::reset();
 }
 
 void O1Allocator::reset() {

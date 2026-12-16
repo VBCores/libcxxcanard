@@ -3,6 +3,8 @@
 #endif
 #include <cassert>
 #include <cyphal/async_api.hpp>
+#include <cyphal/providers/FDCAN_generic.h>
+#include <uavcan/node/GetInfo_1_0.hpp>
 #include <cyphal/allocators/sys/sys_allocator.h>
 #include <voltbro/echo/echo_service_1_0.hpp>
 
@@ -85,6 +87,11 @@ Task await_timeout(CyphalAsync& api, std::promise<std::thread::id>& done) {
 #endif
 
 int main() {
+    for (uint32_t dlc = 0; dlc < std::size(CanardCANDLCToLength); ++dlc) {
+        assert(fdcan_dlc_to_len(dlc) == CanardCANDLCToLength[dlc]);
+    }
+    assert(fdcan_dlc_to_len(16) == CANARD_MTU_CAN_FD);
+
     auto* a = new Wire(33);
     auto* b = new Wire(9);
     a->peer = b;
@@ -92,6 +99,20 @@ int main() {
     auto client = std::make_shared<CyphalAsync>(33, config, a);
     auto server = std::make_shared<CyphalInterface>(9, config, b);
     auto exchange = [&] { client->process_canard_tx(); server->process_canard_tx(); };
+    // GetInfo has a zero-byte request. It must still be sent and answered.
+    using GetInfo = uavcan_node_GetInfo_Request_1_0;
+    server->subscribe<GetInfo>(CyphalServiceTraits<GetInfo>::port_id, CanardTransferKindRequest,
+        [&](const GetInfo&, CanardRxTransfer* rx) {
+            uavcan_node_GetInfo_Response_1_0 info{};
+            info.protocol_version.major = 1;
+            server->send_response(&info, rx);
+        });
+    auto info = client->call_service(9, GetInfo{}, 1s);
+    exchange();
+    assert(info.ready());
+    const auto response = info.get();
+    assert(response && response->protocol_version.major == 1);
+
     std::vector<unsigned> ids;
     server->subscribe<Echo>(248, CanardTransferKindRequest, [&](const Echo& msg, CanardRxTransfer* rx) {
         ids.push_back(rx->metadata.transfer_id);
@@ -227,6 +248,15 @@ int main() {
         exchange();
         assert(read.get() == value);
     };
+    fill_register_bit(reg.value, true);
+    reg.value.bit.value.count = 2;
+    reg.value.bit.value.bitpacked[0] = 3;
+    bool first = false;
+    assert(parse_register_bit(reg.value, first) && first);
+    auto array = async.read_register<bool>(9, "x", 1s);
+    exchange();
+    assert(array.status() == RequestStatus::InvalidResponse);
+
     verify(false);
     verify(1.25f);
     verify(int32_t(-50));

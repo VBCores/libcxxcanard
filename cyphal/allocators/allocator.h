@@ -15,7 +15,7 @@ protected:
     const UtilityConfig& utilities;
 
 public:
-    AbstractAllocator(const UtilityConfig& utilities) : utilities(utilities){};
+    explicit AbstractAllocator(const UtilityConfig& utilities) : utilities(utilities){};
 
     AbstractAllocator(const AbstractAllocator&) = delete;
     AbstractAllocator& operator=(const AbstractAllocator&) = delete;

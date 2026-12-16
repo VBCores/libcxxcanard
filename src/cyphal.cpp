@@ -4,7 +4,7 @@
 
 #ifdef __linux__
 
-uint64_t _micros_64() {
+uint64_t cyphal_linux::_micros_64() {
     using namespace std::chrono;
     int64_t microseconds_since_epoch =
         duration_cast<microseconds>(system_clock::now().time_since_epoch()).count();
@@ -49,7 +49,7 @@ void O1Allocator::align_self(size_t size) {
     }
 
     arena_size = size;
-    reset();
+    O1Allocator::reset();
 }
 
 void O1Allocator::reset() {
@@ -105,6 +105,8 @@ void SystemAllocator::free(CanardInstance* const ins, void* const pointer) {
     CRITICAL_SECTION({ std::free(pointer); })
     // NOLINTEND(cppcoreguidelines-owning-memory,cppcoreguidelines-no-malloc,hicpp-no-malloc)
 }
+#include <iterator>
+#include "libcanard/canard.h"
 
 #if defined(__linux__) || defined(ARDUINO) || (!defined(STM32G0) && !defined(STM32G4))
 #define FDCAN_DLC_BYTES_0 ((uint32_t)0x00000000U)  /*!< 0 bytes data field  */
@@ -209,42 +211,16 @@ const std::array<uint32_t, 65> CanardFDCANLengthToDLC = {
     FDCAN_DLC_BYTES_64,
 };
 
-constexpr int MAX_16BIT = 65536;
-constexpr int GAP_1_INDICIES = 8;
-constexpr int GAP_4 = 4;
-constexpr int GAP_4_INDICIES = 12;
-constexpr int GAP_16 = 4;
-constexpr int GAP_16_INDICIES_OFFSET = 32;
-
 size_t fdcan_dlc_to_len(uint32_t dlc) {
-    #ifdef ARDUINO
-    auto dlc_index = (uint8_t)(dlc / MAX_16BIT);
-    #else
-    auto dlc_index = dlc;
-    #endif
-    if (dlc_index <= 8) {
-        return dlc_index;
+#ifdef ARDUINO
+    // STM32duino encodes the DLC in bits 16..19 of the frame header.
+    constexpr unsigned dlc_shift = 16;
+    dlc >>= dlc_shift;
+#endif
+    if (dlc >= std::size(CanardCANDLCToLength)) {
+        return CANARD_MTU_CAN_FD;
     }
-    switch (dlc_index) {
-        case 9:
-            return 12;
-        case 10:
-            return 16;
-        case 11:
-            return 20;
-        case 12:
-            return 24;
-        case 13:
-            return 32;
-        case 14:
-            return 48;
-        case 15:
-            return 64;
-    }
-
-    // NOTE: Calling this function with dlc > 15 is invalid, but to avoid undefined behavior
-    //       we return max length for incorrect dlc values
-    return 64;
+    return *std::next(std::begin(CanardCANDLCToLength), dlc);
 }
 
 void AbstractCANProvider::accept_rx_frame(const CanardFrame& frame) {
@@ -254,14 +230,8 @@ void AbstractCANProvider::accept_rx_frame(const CanardFrame& frame) {
     CanardRxSubscription* subscription = nullptr;
 
     lock_canard();
-    const int8_t accept_result = canardRxAccept(
-        &canard,
-        utilities.micros_64(),
-        &frame,
-        0,
-        &transfer,
-        &subscription
-    );
+    const int8_t accept_result =
+        canardRxAccept(&canard, utilities.micros_64(), &frame, 0, &transfer, &subscription);
     unlock_canard();
 
     if (accept_result == -CANARD_ERROR_OUT_OF_MEMORY) {
@@ -301,7 +271,9 @@ void AbstractCANProvider::process_canard_tx(bool all) {
         // After the frame is transmitted or if it has timed out while waiting,
         // pop it from the queue and deallocate:
         canard.memory_free(&canard, canardTxPop(&queue, ti));
-        if (!all) break;
+        if (!all) {
+            break;
+        }
     }
 
     unlock_canard();
@@ -331,7 +303,8 @@ size_t G4CAN::dlc_to_len(uint32_t dlc) {
 
 void G4CAN::can_loop(bool no_tx) {
     process_canard_rx();
-    if (!no_tx) process_canard_tx();
+    if (!no_tx)
+        process_canard_tx();
     update_fdcan_status();
 }
 
@@ -344,7 +317,8 @@ void G4CAN::process_canard_rx(bool all) {
         if (!has_read)
             break;
         accept_rx_frame(frame);
-        if (!all) break;
+        if (!all)
+            break;
     }
 }
 
@@ -408,7 +382,8 @@ int G4CAN::write_frame(const CanardTxQueueItem* ti) {
     return TxHeader.DataLength;
 }
 
-HAL_StatusTypeDef apply_filter(uint32_t filter_index, G4CAN::Handler hfdcan, const CanardFilter& filter) {
+HAL_StatusTypeDef
+apply_filter(uint32_t filter_index, G4CAN::Handler hfdcan, const CanardFilter& filter) {
     FDCAN_FilterTypeDef hw_filter;
     hw_filter.IdType = FDCAN_EXTENDED_ID;
     hw_filter.FilterIndex = filter_index;
@@ -419,6 +394,8 @@ HAL_StatusTypeDef apply_filter(uint32_t filter_index, G4CAN::Handler hfdcan, con
     return HAL_FDCAN_ConfigFilter(hfdcan, &hw_filter);
 }
 #endif
+#include <cassert>
+#include <iterator>
 
 #ifdef __linux__
 #include <iostream>
@@ -434,15 +411,23 @@ void CyphalInterface::push(
     check_push(enqueue(*metadata, payload_size, payload, tx_deadline_usec), *metadata);
 }
 
-int32_t CyphalInterface::enqueue(const CanardTransferMetadata& metadata, size_t size, const void* payload,
-                                 CanardMicrosecond deadline) const {
+int32_t CyphalInterface::enqueue(
+    const CanardTransferMetadata& metadata,
+    size_t size,
+    const void* payload,
+    CanardMicrosecond deadline
+) const {
     provider->lock_canard();
-    const auto result = canardTxPush(&provider->queue, &provider->canard, deadline, &metadata, size, payload);
+    const auto result =
+        canardTxPush(&provider->queue, &provider->canard, deadline, &metadata, size, payload);
     provider->unlock_canard();
     return result;
 }
 
-void CyphalInterface::check_push(int32_t push_state, const CanardTransferMetadata& metadata) const {
+void CyphalInterface::check_push(
+    int32_t push_state,
+    [[maybe_unused]] const CanardTransferMetadata& metadata
+) const {
     if (push_state == -CANARD_ERROR_OUT_OF_MEMORY) {
 #ifdef __linux__
         std::cerr << "[Error: OOM] Tried to send to port: " << metadata.port_id
@@ -457,18 +442,30 @@ void CyphalInterface::check_push(int32_t push_state, const CanardTransferMetadat
     }
 }
 
-static CanardRxSubscription* find_subscription(CanardInstance& canard, CanardPortID port_id, CanardTransferKind kind) {
-    auto* node = canard.rx_subscriptions[kind];
+// Bounds-checked lookup in libcanard's fixed-size C arrays.
+template <typename T, size_t N>
+static T& canard_at(T (&items)[N], size_t index) {
+    assert(index < N);
+    return *std::next(std::begin(items), index);
+}
+
+static CanardRxSubscription*
+find_subscription(CanardInstance& canard, CanardPortID port_id, CanardTransferKind kind) {
+    auto* node = canard_at(canard.rx_subscriptions, kind);
     while (node) {
         auto* sub = reinterpret_cast<CanardRxSubscription*>(node);
-        if (sub->port_id == port_id) return sub;
-        node = node->lr[port_id > sub->port_id];
+        if (sub->port_id == port_id) {
+            return sub;
+        }
+        node = port_id > sub->port_id ? node->lr[1] : node->lr[0];
     }
     return nullptr;
 }
 
 bool CyphalInterface::has_subscription(CanardPortID port_id, CanardTransferKind kind) const {
-    if (static_cast<size_t>(kind) >= CANARD_NUM_TRANSFER_KINDS) return false;
+    if (static_cast<size_t>(kind) >= CANARD_NUM_TRANSFER_KINDS) {
+        return false;
+    }
     provider->lock_canard();
     const bool found = find_subscription(provider->canard, port_id, kind) != nullptr;
     provider->unlock_canard();
@@ -485,7 +482,7 @@ void CyphalInterface::forget_response(const CanardRxTransfer& transfer) {
     provider->lock_canard();
     auto& canard = provider->canard;
     if (auto* sub = find_subscription(canard, meta.port_id, CanardTransferKindResponse)) {
-        auto& session = sub->sessions[meta.remote_node_id];
+        auto& session = canard_at(sub->sessions, meta.remote_node_id);
         canard.memory_free(&canard, session);
         session = nullptr;
     }
@@ -506,21 +503,30 @@ void CyphalInterface::halt() {
         int32_t previous_port = -1;
         for (;;) {
             // Find the next port afresh: re-subscribing can rebalance the tree.
-            auto* node = canard.rx_subscriptions[kind];
+            auto* node = canard_at(canard.rx_subscriptions, kind);
             CanardRxSubscription* next = nullptr;
             while (node != nullptr) {
                 auto* subscription = reinterpret_cast<CanardRxSubscription*>(node);
                 if (subscription->port_id > previous_port) {
                     next = subscription;
                     node = node->lr[0];
-                } else node = node->lr[1];
+                } else {
+                    node = node->lr[1];
+                }
             }
-            if (next == nullptr) break;
+            if (next == nullptr) {
+                break;
+            }
             previous_port = next->port_id;
             // canardRxSubscribe frees old sessions and preserves user_reference.
-            if (canardRxSubscribe(&canard, static_cast<CanardTransferKind>(kind),
-                                  next->port_id, next->extent,
-                                  next->transfer_id_timeout_usec, next) < 0) {
+            if (canardRxSubscribe(
+                    &canard,
+                    static_cast<CanardTransferKind>(kind),
+                    next->port_id,
+                    next->extent,
+                    next->transfer_id_timeout_usec,
+                    next
+                ) < 0) {
                 utilities.error_handler();
                 break;
             }
@@ -561,7 +567,9 @@ void CyphalInterface::start_threads(uint64_t tx_delay_micros) {
     }
     threads_terminate_flag.store(false);
     rx_thread = std::thread([this] {
-        while (!threads_terminate_flag.load()) provider->can_loop(true);
+        while (!threads_terminate_flag.load()) {
+            provider->can_loop(true);
+        }
     });
     try {
         tx_thread = std::thread([this, tx_delay_micros] {
@@ -580,18 +588,26 @@ void CyphalInterface::stop_all_threads() {
     threads_terminate_flag.store(true);
     // A worker can request shutdown. The owner joins it before teardown.
     const auto self = std::this_thread::get_id();
-    if (self == rx_thread.get_id() || self == tx_thread.get_id()) return;
-    if (rx_thread.joinable()) rx_thread.join();
-    if (tx_thread.joinable()) tx_thread.join();
+    if (self == rx_thread.get_id() || self == tx_thread.get_id()) {
+        return;
+    }
+    if (rx_thread.joinable()) {
+        rx_thread.join();
+    }
+    if (tx_thread.joinable()) {
+        tx_thread.join();
+    }
 }
 #endif
 
 CyphalInterface::~CyphalInterface() {
 #ifdef __linux__
-    stop_all_threads();
+    CyphalInterface::stop_all_threads();
 #endif
     clear_callback_subscriptions();
-    if (provider) provider->clear_queue();
+    if (provider) {
+        provider->clear_queue();
+    }
 }
 #if (defined(STM32G) || defined(STM32G4) || defined(STM32G0))
 
@@ -608,11 +624,12 @@ NodeInfoReader::NodeInfoReader(
     uavcan_node_Version_1_0&& hardware_version,
     uavcan_node_Version_1_0&& software_version,
     uint64_t software_vcs_revision_id
-): AbstractSubscription<NodeInfoRequest>(
-    interface,
-    uavcan_node_GetInfo_1_0_FIXED_PORT_ID_,
-    CanardTransferKindRequest
-) {
+)
+    : AbstractSubscription<NodeInfoRequest>(
+          interface,
+          uavcan_node_GetInfo_1_0_FIXED_PORT_ID_,
+          CanardTransferKindRequest
+      ) {
     node_info.protocol_version = std::move(protocol_version);
     node_info.hardware_version = std::move(hardware_version);
     node_info.software_version = std::move(software_version);

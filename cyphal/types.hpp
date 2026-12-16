@@ -20,7 +20,8 @@ template <typename T>
 struct CyphalTypeTraits {
     static_assert(
         CyphalAlwaysFalse<T>::value,
-        "Missing CyphalTypeTraits<T>. Include the generated C++ traits header for this DSDL type.");
+        "Missing CyphalTypeTraits<T>. Include the generated C++ traits header for this DSDL type."
+    );
 };
 
 // Specialized by the Nunavut service template for request types only.

@@ -18,6 +18,8 @@ Node and transport
 
 .. doxygenvariable:: DEFAULT_TIMEOUT_MICROS
 
+.. doxygenvariable:: CAN_TX_DELAY_US
+
 .. doxygenclass:: CyphalInterface
    :members: create_heap, create_bss, is_up, get_utilities, loop, start_threads, stop_all_threads, process_canard_rx, process_canard_tx, update_fdcan_status, queue_size, has_unsent_frames, process_tx_once, clear_queue, halt, reset, subscribe, has_subscription, send_msg, send_request, try_send_request, send_response
 

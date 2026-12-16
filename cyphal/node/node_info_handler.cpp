@@ -14,11 +14,12 @@ NodeInfoReader::NodeInfoReader(
     uavcan_node_Version_1_0&& hardware_version,
     uavcan_node_Version_1_0&& software_version,
     uint64_t software_vcs_revision_id
-): AbstractSubscription<NodeInfoRequest>(
-    interface,
-    uavcan_node_GetInfo_1_0_FIXED_PORT_ID_,
-    CanardTransferKindRequest
-) {
+)
+    : AbstractSubscription<NodeInfoRequest>(
+          interface,
+          uavcan_node_GetInfo_1_0_FIXED_PORT_ID_,
+          CanardTransferKindRequest
+      ) {
     node_info.protocol_version = std::move(protocol_version);
     node_info.hardware_version = std::move(hardware_version);
     node_info.software_version = std::move(software_version);

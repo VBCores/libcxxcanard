@@ -1,12 +1,12 @@
 #include "LinuxCAN.h"
 #ifdef __linux__
 #include <fcntl.h>
-#include <unistd.h>
 #include <linux/can.h>
 #include <linux/can/raw.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <unistd.h>
 #include <cstring>
 #include <iostream>
 
@@ -80,7 +80,9 @@ size_t LinuxCAN::dlc_to_len(uint32_t dlc) {
 
 void LinuxCAN::can_loop(bool no_tx) {
     process_canard_rx();
-    if (!no_tx) process_canard_tx();
+    if (!no_tx) {
+        process_canard_tx();
+    }
 }
 
 void LinuxCAN::can_loop_for(int timeout_ms) {
@@ -89,7 +91,7 @@ void LinuxCAN::can_loop_for(int timeout_ms) {
 }
 
 void LinuxCAN::process_canard_rx(bool all) {
-    receive(all, 50);
+    receive(all, CAN_RX_WAIT_MS);
 }
 
 void LinuxCAN::receive(bool all, int timeout_ms) {
@@ -101,28 +103,25 @@ void LinuxCAN::receive(bool all, int timeout_ms) {
         utilities.error_handler();
     }
 
-    if (status && (can_pollfd.revents & POLLIN)) {
+    if (status > 0 &&
+        (static_cast<unsigned>(can_pollfd.revents) & static_cast<unsigned>(POLLIN)) != 0U) {
         while (read_frame(&frame, static_cast<void*>(&raw_frame))) {
             accept_rx_frame(frame);
-            if (!all) break;
+            if (!all) {
+                break;
+            }
         }
     }
 }
 
 bool LinuxCAN::read_frame(CanardFrame* rxf, void* data) {
     auto rxframe = static_cast<struct canfd_frame*>(data);
-    uint8_t nbytes = read(socketcan_handler, rxframe, WIRE_MTU);
-    if (nbytes != WIRE_MTU) {  // only complete CAN frames are accepted
+    const auto nbytes = read(socketcan_handler, rxframe, WIRE_MTU);
+    if (nbytes != static_cast<ssize_t>(WIRE_MTU)) {  // only complete CAN frames are accepted
         return false;
     }
 
-    auto msg_id = (uint32_t)rxframe->can_id;
-    // Magic line from the depths of socketcan docs
-    // NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,hicpp-signed-bitwise)
-    msg_id = msg_id & ~(1 << 31);  // clear EFF flag
-    // NOLINTEND(cppcoreguidelines-avoid-magic-numbers,hicpp-signed-bitwise)
-
-    rxf->extended_can_id = msg_id;
+    rxf->extended_can_id = rxframe->can_id & ~CAN_EFF_FLAG;
     rxf->payload_size = (size_t)rxframe->len;
     rxf->payload = static_cast<void*>(&rxframe->data);
 
@@ -137,7 +136,7 @@ int LinuxCAN::write_frame(const CanardTxQueueItem* ti) {
 
     std::memcpy(&txframe.data, ti->frame.payload, ti->frame.payload_size);
 
-    if (write(socketcan_handler, &txframe, frame_size) != frame_size) {
+    if (write(socketcan_handler, &txframe, frame_size) != static_cast<ssize_t>(frame_size)) {
         return -1;  // If the driver is busy, break.
     }
     return static_cast<int>(frame_size);

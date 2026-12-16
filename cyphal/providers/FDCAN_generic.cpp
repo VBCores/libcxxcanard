@@ -1,4 +1,6 @@
 #include "FDCAN_generic.h"
+#include <iterator>
+#include "libcanard/canard.h"
 
 #if defined(__linux__) || defined(ARDUINO) || (!defined(STM32G0) && !defined(STM32G4))
 #define FDCAN_DLC_BYTES_0 ((uint32_t)0x00000000U)  /*!< 0 bytes data field  */
@@ -103,40 +105,14 @@ const std::array<uint32_t, 65> CanardFDCANLengthToDLC = {
     FDCAN_DLC_BYTES_64,
 };
 
-constexpr int MAX_16BIT = 65536;
-constexpr int GAP_1_INDICIES = 8;
-constexpr int GAP_4 = 4;
-constexpr int GAP_4_INDICIES = 12;
-constexpr int GAP_16 = 4;
-constexpr int GAP_16_INDICIES_OFFSET = 32;
-
 size_t fdcan_dlc_to_len(uint32_t dlc) {
-    #ifdef ARDUINO
-    auto dlc_index = (uint8_t)(dlc / MAX_16BIT);
-    #else
-    auto dlc_index = dlc;
-    #endif
-    if (dlc_index <= 8) {
-        return dlc_index;
+#ifdef ARDUINO
+    // STM32duino encodes the DLC in bits 16..19 of the frame header.
+    constexpr unsigned dlc_shift = 16;
+    dlc >>= dlc_shift;
+#endif
+    if (dlc >= std::size(CanardCANDLCToLength)) {
+        return CANARD_MTU_CAN_FD;
     }
-    switch (dlc_index) {
-        case 9:
-            return 12;
-        case 10:
-            return 16;
-        case 11:
-            return 20;
-        case 12:
-            return 24;
-        case 13:
-            return 32;
-        case 14:
-            return 48;
-        case 15:
-            return 64;
-    }
-
-    // NOTE: Calling this function with dlc > 15 is invalid, but to avoid undefined behavior
-    //       we return max length for incorrect dlc values
-    return 64;
+    return *std::next(std::begin(CanardCANDLCToLength), dlc);
 }

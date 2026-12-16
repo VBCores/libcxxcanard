@@ -2,14 +2,15 @@
 #include "cyphal/definitions.h"
 #ifdef __linux__
 
-#include "provider.h"
 #include "poll.h"
+#include "provider.h"
 
+#include <mutex>
 #include <string>
 #include <utility>
-#include <mutex>
 
-/// Linux SocketCAN provider. Pass an active CAN FD interface name such as vcan0 to the node factory.
+/// Linux SocketCAN provider. Pass an active CAN FD interface name such as vcan0 to the node
+/// factory.
 class LinuxCAN : public AbstractCANProvider {
 public:
     using Handler = const std::string&;
@@ -18,12 +19,14 @@ public:
 private:
     std::mutex canard_mutex;
     int socketcan_handler;
-    pollfd can_pollfd;
+    pollfd can_pollfd{};
     void receive(bool all, int timeout_ms);
     LinuxCAN(Handler can_interface, size_t queue_len, const UtilityConfig& utilities);
+
 protected:
     void lock_canard() override;
     void unlock_canard() override;
+
 public:
     template <class T, typename... Args>
     static LinuxCAN* create_bss(
@@ -73,9 +76,9 @@ public:
 
     uint32_t len_to_dlc(size_t len) override;
     size_t dlc_to_len(uint32_t dlc) override;
-    void can_loop(bool no_tx=false) override;
+    void can_loop(bool no_tx = false) override;
     void can_loop_for(int timeout_ms) override;
-    void process_canard_rx(bool all=true) override;
+    void process_canard_rx(bool all = true) override;
     bool read_frame(CanardFrame* frame, void* data) override;
     int write_frame(const CanardTxQueueItem* ti) override;
 };

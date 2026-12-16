@@ -1,5 +1,5 @@
-project(libcxxcanard)
 cmake_minimum_required(VERSION 3.15)
+project(libcxxcanard)
 
 set (CMAKE_CXX_STANDARD 17)
 option(LIBCXXCANARD_POSITION_INDEPENDENT_CODE "Build libcxxcanard and bundled C libraries as PIC" OFF)
@@ -14,7 +14,9 @@ else()
             "./libs"
             ABSOLUTE)
 endif()
-set(COMMON_LIBS_DIR ${COMMON_LIBS_DIR} PARENT_SCOPE)
+if(NOT CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    set(COMMON_LIBS_DIR ${COMMON_LIBS_DIR} PARENT_SCOPE)
+endif()
 message(STATUS "${CMAKE_CURRENT_LIST_DIR} | Using <${COMMON_LIBS_DIR}> as directory of common libs")
 
 include_directories(${COMMON_LIBS_DIR})

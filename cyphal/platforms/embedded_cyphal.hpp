@@ -10,15 +10,15 @@
 #include <functional>
 #include <memory>
 
-#include <cyphal/node/node_info_handler.h>
-#include <cyphal/node/registers_handler.hpp>
-#include <cyphal/providers/G4CAN.h>
 #include <cyphal/allocators/o1/o1_allocator.h>
+#include <cyphal/node/node_info_handler.h>
+#include <cyphal/providers/G4CAN.h>
+#include <cyphal/node/registers_handler.hpp>
 
-#include <uavcan/diagnostic/Record_1_1.hpp>
-#include <uavcan/node/Heartbeat_1_0.hpp>
 #include <uavcan/node/Health_1_0.h>
 #include <uavcan/node/Mode_1_0.h>
+#include <uavcan/diagnostic/Record_1_1.hpp>
+#include <uavcan/node/Heartbeat_1_0.hpp>
 
 // NOTE: MUST be implemented by user
 #ifndef ARDUINO
@@ -36,9 +36,10 @@ micros_t micros_64();
 #endif
 
 /// STM32 node with heartbeat, node information and register services.
-/// Template arguments specify transmit capacity in frames, restart delay in milliseconds and register count.
-template<size_t QUEUE_SIZE, millis_t DELAY_ON_ERROR, size_t REGISTERS_COUNT>
-class EmbeddedCyphal: public CyphalInterface {
+/// Template arguments specify transmit capacity in frames, restart delay in milliseconds and
+/// register count.
+template <size_t QUEUE_SIZE, millis_t DELAY_ON_ERROR, size_t REGISTERS_COUNT>
+class EmbeddedCyphal : public CyphalInterface {
 protected:
     FDCAN_HandleTypeDef* hfdcan;
     std::byte cyphal_bss_buffer[sizeof(G4CAN) + sizeof(O1Allocator)] __attribute__((aligned(4)));
@@ -56,10 +57,10 @@ protected:
     std::unique_ptr<NodeInfoReader> node_info_reader;
     std::unique_ptr<RegistersHandler<REGISTERS_COUNT>> registers_handler;
     // Must match the arena size requested by G4CAN::create_bss().
-    static const size_t CYPHAL_BUFFER_SIZE = static_cast<size_t>(
-        QUEUE_SIZE * sizeof(CanardTxQueueItem) * QUEUE_SIZE_MULT
-    );
-    static inline std::byte cyphal_queue_buffer[CYPHAL_BUFFER_SIZE] __attribute__((aligned(O1HEAP_ALIGNMENT)));
+    static const size_t CYPHAL_BUFFER_SIZE =
+        static_cast<size_t>(QUEUE_SIZE * sizeof(CanardTxQueueItem) * QUEUE_SIZE_MULT);
+    static inline std::byte cyphal_queue_buffer[CYPHAL_BUFFER_SIZE]
+        __attribute__((aligned(O1HEAP_ALIGNMENT)));
 
     void heartbeat() {
         static CanardTransferID hbeat_transfer_id = 0;
@@ -93,14 +94,13 @@ protected:
         static CanardTransferID record_transfer_id = 0;
         uavcan_diagnostic_Record_1_1 record;
         record.severity.value = uavcan_diagnostic_Severity_1_0_ERROR;
-        sprintf(reinterpret_cast<char*>(record.text.elements), "cyphal_error_handler was called internally");
+        sprintf(
+            reinterpret_cast<char*>(record.text.elements),
+            "cyphal_error_handler was called internally"
+        );
         record.text.count = strlen((char*)record.text.elements);
 
-        send_msg(
-                &record,
-                uavcan_diagnostic_Record_1_1_FIXED_PORT_ID_,
-                &record_transfer_id
-        );
+        send_msg(&record, uavcan_diagnostic_Record_1_1_FIXED_PORT_ID_, &record_transfer_id);
 
         _delay_cyphal_until_millis = 0;
         _is_cyphal_on = true;
@@ -140,26 +140,27 @@ protected:
     }
 
 public:
-    /// Construct from an FDCAN handle, local ID, node name and register table. The longer overload accepts version metadata.
+    /// Construct from an FDCAN handle, local ID, node name and register table. The longer overload
+    /// accepts version metadata.
     explicit EmbeddedCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
         std::string&& name,
         std::array<RegisterDefinition, REGISTERS_COUNT>&& registers_list
-    ):
-        EmbeddedCyphal(
-            hfdcan,
-            node_id,
-            std::move(name),
-            uavcan_node_Version_1_0{1, 0},
-            uavcan_node_Version_1_0{1, 0},
-            uavcan_node_Version_1_0{1, 0},
-            0,
-            std::move(registers_list)
-        )
-    {}
+    )
+        : EmbeddedCyphal(
+              hfdcan,
+              node_id,
+              std::move(name),
+              uavcan_node_Version_1_0{1, 0},
+              uavcan_node_Version_1_0{1, 0},
+              uavcan_node_Version_1_0{1, 0},
+              0,
+              std::move(registers_list)
+          ) {}
 
-    /// Provide protocol, hardware and software versions and a software revision for GetInfo replies.
+    /// Provide protocol, hardware and software versions and a software revision for GetInfo
+    /// replies.
     explicit EmbeddedCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
@@ -169,19 +170,19 @@ public:
         uavcan_node_Version_1_0&& software_version,
         uint64_t software_vcs_revision_id,
         std::array<RegisterDefinition, REGISTERS_COUNT>&& registers_list
-    ):
-        CyphalInterface(
-            node_id,
-            UtilityConfig(micros_64, std::bind(&EmbeddedCyphal::cyphal_error_handler, this)),
-            nullptr
-        ),
-        hfdcan(hfdcan),
-        node_name(std::move(name)),
-        protocol_version(std::move(protocol_version)),
-        hardware_version(std::move(hardware_version)),
-        software_version(std::move(software_version)),
-        software_vcs_revision_id(software_vcs_revision_id),
-        registers_list(std::move(registers_list)) {
+    )
+        : CyphalInterface(
+              node_id,
+              UtilityConfig(micros_64, std::bind(&EmbeddedCyphal::cyphal_error_handler, this)),
+              nullptr
+          ),
+          hfdcan(hfdcan),
+          node_name(std::move(name)),
+          protocol_version(std::move(protocol_version)),
+          hardware_version(std::move(hardware_version)),
+          software_version(std::move(software_version)),
+          software_vcs_revision_id(software_vcs_revision_id),
+          registers_list(std::move(registers_list)) {
         std::byte* buffer = cyphal_bss_buffer;
         auto provider = G4CAN::create_bss<O1Allocator>(
             &buffer,
@@ -202,16 +203,13 @@ public:
     }
 
     /// Set the mode advertised in the next heartbeat using a uavcan.node.Mode value.
-    void set_mode(uint8_t mode) {
-        _mode = mode;
-    }
+    void set_mode(uint8_t mode) { _mode = mode; }
 
     /// Set the health advertised in the next heartbeat using a uavcan.node.Health value.
-    void set_status(uint8_t status) {
-        _health_status = status;
-    }
+    void set_status(uint8_t status) { _health_status = status; }
 
-    /// Call frequently from the main loop to service CAN, application reporting and heartbeat publication.
+    /// Call frequently from the main loop to service CAN, application reporting and heartbeat
+    /// publication.
     __attribute__((hot, flatten)) void cyphal_loop() {
         if (_is_cyphal_on) {
             loop();
@@ -221,18 +219,16 @@ public:
             in_loop_reporting(current_t);
 
             static millis_t heartbeat_time = 0;
-            EACH_N(current_t, heartbeat_time, 1000, {
-                heartbeat();
-            })
+            EACH_N(current_t, heartbeat_time, 1000, { heartbeat(); })
         }
 
-        if (_delay_cyphal_until_millis != 0 &&
-            _delay_cyphal_until_millis <= millis_32()) {
+        if (_delay_cyphal_until_millis != 0 && _delay_cyphal_until_millis <= millis_32()) {
             restart_cyphal();
         }
     }
 
-    /// Override to configure receive filters and install application subscriptions before FDCAN starts.
+    /// Override to configure receive filters and install application subscriptions before FDCAN
+    /// starts.
     virtual void setup_subscriptions() {
         HAL_FDCAN_ConfigGlobalFilter(
             this->hfdcan,
@@ -243,46 +239,42 @@ public:
         );
     }
 
-    #pragma GCC diagnostic push
-    #pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
     // NOTE: <current_t> parameter required by the interface, but not used in this implementation
     /// Override for periodic publishing. The argument is the current millisecond counter.
     virtual void in_loop_reporting(millis_t current_t) {
-    #pragma GCC diagnostic pop
+#pragma GCC diagnostic pop
     }
 
-    /// Install subscriptions, start FDCAN and enter operational mode. Call once after constructing with make_cyphal().
+    /// Install subscriptions, start FDCAN and enter operational mode. Call once after constructing
+    /// with make_cyphal().
     void begin() {
         finish_cyphal_setup();
         set_mode(uavcan_node_Mode_1_0_OPERATIONAL);
     }
 };
 
-
 #ifdef ARDUINO
 /// Arduino STM32 node. Pass the number of application registers as the template argument.
-template<size_t REGISTERS_COUNT = 0>
+template <size_t REGISTERS_COUNT = 0>
 class ArduinoCyphal : public EmbeddedCyphal<128, 500, REGISTERS_COUNT> {
 private:
     using Base = EmbeddedCyphal<128, 500, REGISTERS_COUNT>;
 
 public:
-    /// Use an initialized FDCAN handle and a distinct node ID. Supply a node name and register table as needed.
+    /// Use an initialized FDCAN handle and a distinct node ID. Supply a node name and register
+    /// table as needed.
     explicit ArduinoCyphal(
         FDCAN_HandleTypeDef* hfdcan,
         CanardNodeID node_id,
         std::string name = "org.voltbro.arduino.node",
         std::array<RegisterDefinition, REGISTERS_COUNT> registers_list = {}
-    ):
-        Base(
-            hfdcan,
-            node_id,
-            std::move(name),
-            std::move(registers_list)
-        )
-    {}
+    )
+        : Base(hfdcan, node_id, std::move(name), std::move(registers_list)) {}
 
-    /// Accept data frames in RX FIFO 0. Call this base implementation before adding sketch subscriptions.
+    /// Accept data frames in RX FIFO 0. Call this base implementation before adding sketch
+    /// subscriptions.
     void setup_subscriptions() override {
         HAL_IMPORTANT(HAL_FDCAN_ConfigGlobalFilter(
             this->hfdcan,

@@ -1,3 +1,5 @@
+#pragma once
+
 #include "cyphal/subscriptions/callbacks.h"
 
 template <typename CyphalPayload>
@@ -17,16 +19,20 @@ inline void CyphalInterface::send(
 
 template <typename CyphalPayload>
 inline int32_t CyphalInterface::enqueue_transfer(
-    const CyphalPayload* obj, const CanardTransferMetadata& metadata, uint64_t timeout_delta
+    const CyphalPayload* obj,
+    const CanardTransferMetadata& metadata,
+    uint64_t timeout_delta
 ) const {
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
-    uint8_t buffer[TypeInfo::buffer_size];
+    // Nunavut requires a non-null buffer even for empty requests such as GetInfo.
+    constexpr size_t capacity = TypeInfo::buffer_size == 0 ? 1 : TypeInfo::buffer_size;
+    std::array<uint8_t, capacity> buffer{};
     size_t cyphal_buf_size = TypeInfo::buffer_size;
-    if (TypeInfo::serializer(obj, buffer, &cyphal_buf_size) < 0) {
+    if (TypeInfo::serializer(obj, buffer.data(), &cyphal_buf_size) < 0) {
         return -CANARD_ERROR_INVALID_ARGUMENT;
     }
 
-    return enqueue(metadata, cyphal_buf_size, buffer, utilities.micros_64() + timeout_delta);
+    return enqueue(metadata, cyphal_buf_size, buffer.data(), utilities.micros_64() + timeout_delta);
 }
 
 template <typename ObjType>
@@ -61,7 +67,10 @@ inline void CyphalInterface::send_response(
         transfer->metadata.remote_node_id,
         transfer->metadata.transfer_id
     };
-    check_push(enqueue_transfer(obj, cyphal_transfer_metadata, timeout_delta), cyphal_transfer_metadata);
+    check_push(
+        enqueue_transfer(obj, cyphal_transfer_metadata, timeout_delta),
+        cyphal_transfer_metadata
+    );
 }
 
 template <typename ObjType>
@@ -85,13 +94,12 @@ inline void CyphalInterface::send_request(
 }
 
 template <typename CyphalPayload>
-inline void CyphalInterface::deserialize_transfer(
-    CyphalPayload* obj,
-    CanardRxTransfer* transfer
-) const {
+inline void CyphalInterface::deserialize_transfer(CyphalPayload* obj, CanardRxTransfer* transfer)
+    const {
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
     size_t inout_buf_size = TypeInfo::extent;
-    if (TypeInfo::deserializer(obj, static_cast<uint8_t*>(transfer->payload), &inout_buf_size) < 0) {
+    if (TypeInfo::deserializer(obj, static_cast<uint8_t*>(transfer->payload), &inout_buf_size) <
+        0) {
         utilities.error_handler();
     }
 }
@@ -105,8 +113,12 @@ inline void CyphalInterface::subscribe(
     using TypeInfo = CyphalTypeTraits<CyphalPayload>;
     provider->lock_canard();
     const auto result = canardRxSubscribe(
-        &provider->canard, kind, port_id, TypeInfo::extent,
-        CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC, subscription
+        &provider->canard,
+        kind,
+        port_id,
+        TypeInfo::extent,
+        CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC,
+        subscription
     );
     provider->unlock_canard();
     if (result != 1) {
@@ -121,11 +133,8 @@ inline void CyphalInterface::subscribe(CanardPortID port_id, Func&& callback) {
 }
 
 template <typename Func>
-inline void CyphalInterface::subscribe(
-    CanardPortID port_id,
-    CanardTransferKind kind,
-    Func&& callback
-) {
+inline void
+CyphalInterface::subscribe(CanardPortID port_id, CanardTransferKind kind, Func&& callback) {
     using Payload = typename CyphalCallbackTraits<std::decay_t<Func>>::payload_type;
     subscribe<Payload>(port_id, kind, std::forward<Func>(callback));
 }
@@ -136,11 +145,8 @@ inline void CyphalInterface::subscribe(CanardPortID port_id, Func&& callback) {
 }
 
 template <typename CyphalPayload, typename Func>
-inline void CyphalInterface::subscribe(
-    CanardPortID port_id,
-    CanardTransferKind kind,
-    Func&& callback
-) {
+inline void
+CyphalInterface::subscribe(CanardPortID port_id, CanardTransferKind kind, Func&& callback) {
     using Subscription = CyphalCallbackSubscription<CyphalPayload, std::decay_t<Func>>;
     callback_subscriptions.emplace_back(
         new Subscription(*this, port_id, kind, std::forward<Func>(callback))

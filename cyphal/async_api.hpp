@@ -22,21 +22,23 @@
 
 #include "cyphal/node/registers_utils.hpp"
 
-/// Choose where Linux async continuations run. Ordinary subscription callbacks still run on the RX thread.
-enum class AsyncDispatch {
+/// Choose where Linux async continuations run. Ordinary subscription callbacks still run on the RX
+/// thread.
+enum class AsyncDispatch : uint8_t {
     Automatic,  ///< Run continuations on a dedicated worker.
     Manual      ///< Run continuations in poll() on the calling thread.
 };
 
 /// State of a service call or register operation. Only Pending can change.
-enum class RequestStatus {
-    Pending,          ///< Queued or awaiting a reply.
-    Success,          ///< A result is available.
-    Timeout,          ///< The request deadline expired.
-    Cancelled,        ///< The caller cancelled the operation or destroyed the client.
-    Busy,             ///< Queue full, response port occupied or next transfer ID temporarily reserved.
+enum class RequestStatus : uint8_t {
+    Pending,    ///< Queued or awaiting a reply.
+    Success,    ///< A result is available.
+    Timeout,    ///< The request deadline expired.
+    Cancelled,  ///< The caller cancelled the operation or destroyed the client.
+    Busy,       ///< Queue full, response port occupied or next transfer ID temporarily reserved.
     TransportError,   ///< Serialization or transmit enqueue failed.
-    InvalidArgument,  ///< Invalid address, conflicting service type, invalid name or oversized string.
+    InvalidArgument,  ///< Invalid address, conflicting service type, invalid name or oversized
+                      ///< string.
     InvalidResponse   ///< The returned register type, size or permissions do not match the request.
 };
 
@@ -54,7 +56,7 @@ struct Pending {
     std::function<void()> continuation;
 };
 
-template<class T>
+template <class T>
 struct Result : Pending {
     std::optional<T> value;
 };
@@ -78,17 +80,24 @@ struct Context {
     // All state transitions run under mutex. Continuations always run outside the lock.
     void finish(const std::shared_ptr<Pending>& op, RequestStatus status) {
         op->status = status;
-        if (op->continuation) completed.push_back(op);
+        if (op->continuation) {
+            completed.push_back(op);
+        }
         changed.notify_all();
     }
 
     void advance(Session& session) {
         auto& queue = session.queue;
-        if (queue.empty() && session.quarantine.empty()) return;
+        if (queue.empty() && session.quarantine.empty()) {
+            return;
+        }
         const auto now = Clock::now();
         for (auto it = session.quarantine.begin(); it != session.quarantine.end();) {
-            if (it->second <= now) it = session.quarantine.erase(it);
-            else ++it;
+            if (it->second <= now) {
+                it = session.quarantine.erase(it);
+            } else {
+                ++it;
+            }
         }
         for (auto it = queue.begin(); it != queue.end();) {
             auto& op = *it;
@@ -100,10 +109,14 @@ struct Context {
                 continue;
             }
             if (it == queue.begin() && session.active) {
-                if (op->status == RequestStatus::Timeout || op->status == RequestStatus::Cancelled) {
+                if (op->status == RequestStatus::Timeout ||
+                    op->status == RequestStatus::Cancelled) {
                     // A late response has no generation number. Keep this ID out of circulation.
-                    const auto until = op->deadline + Timeout(CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC);
-                    if (until > now) session.quarantine[*session.active] = until;
+                    const auto until =
+                        op->deadline + Timeout(CANARD_DEFAULT_TRANSFER_ID_TIMEOUT_USEC);
+                    if (until > now) {
+                        session.quarantine[*session.active] = until;
+                    }
                 }
                 session.active.reset();
             }
@@ -130,12 +143,16 @@ struct Context {
         }
     }
 
-    Clock::time_point next_deadline() const {
+    [[nodiscard]] Clock::time_point next_deadline() const {
         auto deadline = Clock::time_point::max();
         for (const auto& entry : sessions) {
             // A queued request may have a shorter timeout than the active one.
-            for (const auto& op : entry.second.queue) deadline = std::min(deadline, op->deadline);
-            for (const auto& item : entry.second.quarantine) deadline = std::min(deadline, item.second);
+            for (const auto& op : entry.second.queue) {
+                deadline = std::min(deadline, op->deadline);
+            }
+            for (const auto& item : entry.second.quarantine) {
+                deadline = std::min(deadline, item.second);
+            }
         }
         return deadline;
     }
@@ -144,11 +161,16 @@ struct Context {
     void dispatch(bool worker) {
         std::unique_lock lock(mutex);
         while (!stopped && automatic == worker) {
-            for (auto& entry : sessions) advance(entry.second);
+            for (auto& entry : sessions) {
+                advance(entry.second);
+            }
             if (worker && completed.empty()) {
                 const auto deadline = next_deadline();
-                if (deadline == Clock::time_point::max()) changed.wait(lock);
-                else changed.wait_until(lock, deadline);
+                if (deadline == Clock::time_point::max()) {
+                    changed.wait(lock);
+                } else {
+                    changed.wait_until(lock, deadline);
+                }
                 continue;
             }
             auto count = completed.size();
@@ -162,7 +184,9 @@ struct Context {
                 }
                 lock.lock();
             }
-            if (!worker) return;
+            if (!worker) {
+                return;
+            }
         }
     }
 };
@@ -170,7 +194,7 @@ struct Context {
 
 /// Result of an asynchronous operation. T is the response payload or the requested register value.
 /// Copies share one result and at most one continuation.
-template<class T>
+template <class T>
 class CyphalFuture {
     friend class CyphalAsync;
     using Clock = cyphal_async_detail::Clock;
@@ -181,46 +205,63 @@ class CyphalFuture {
     explicit CyphalFuture(std::shared_ptr<cyphal_async_detail::Context> state)
         : context(std::move(state)), op(std::make_shared<cyphal_async_detail::Result<T>>()) {}
 
-    std::future_status wait_until(Clock::time_point limit) const {
+    [[nodiscard]] std::future_status wait_until(Clock::time_point limit) const {
         std::unique_lock lock(context->mutex);
         while (op->status == RequestStatus::Pending) {
             context->advance(*session);
-            if (op->status != RequestStatus::Pending) break;
-            if (Clock::now() >= limit) return std::future_status::timeout;
-            context->changed.wait_until(lock, std::min({limit, op->deadline, session->queue.front()->deadline}));
+            if (op->status != RequestStatus::Pending) {
+                break;
+            }
+            if (Clock::now() >= limit) {
+                return std::future_status::timeout;
+            }
+            context->changed.wait_until(
+                lock,
+                std::min({limit, op->deadline, session->queue.front()->deadline})
+            );
         }
         return std::future_status::ready;
     }
 
 public:
     /// Report the current outcome, accounting for an elapsed deadline.
-    RequestStatus status() const {
+    [[nodiscard]] RequestStatus status() const {
         std::lock_guard lock(context->mutex);
-        if (op->status == RequestStatus::Pending) context->advance(*session);
+        if (op->status == RequestStatus::Pending) {
+            context->advance(*session);
+        }
         return op->status;
     }
 
     /// Return true for any terminal status, including a failure or cancellation.
-    bool ready() const { return status() != RequestStatus::Pending; }
+    [[nodiscard]] bool ready() const { return status() != RequestStatus::Pending; }
 
     /// Wait up to duration in microseconds. A wait timeout does not cancel the underlying request.
     /// A ready result may still represent a failed operation. Check status() or get().
-    std::future_status wait_for(std::chrono::microseconds duration) const {
+    [[nodiscard]] std::future_status wait_for(std::chrono::microseconds duration) const {
         return wait_until(Clock::now() + duration);
     }
 
     /// Wait for completion or the request deadline. Return an empty optional on failure.
     /// In manual mode, call loop() until ready() before calling get().
-    std::optional<T> get() const {
-        wait_until(Clock::time_point::max());
+    [[nodiscard]] std::optional<T> get() const {
+        static_cast<void>(wait_until(Clock::time_point::max()));
         return op->value;
     }
 
-    /// Return true if this call cancelled the pending request. An already transmitted write may still take effect.
+    /// Return true if this call cancelled the pending request. An already transmitted write may
+    /// still take effect.
+    // Cancellation is useful even when the caller ignores whether it won the race.
+    // NOLINTNEXTLINE(modernize-use-nodiscard)
     bool cancel() const {
         std::lock_guard lock(context->mutex);
-        if (op->status != RequestStatus::Pending) return false;
-        context->finish(op, Clock::now() < op->deadline ? RequestStatus::Cancelled : RequestStatus::Timeout);
+        if (op->status != RequestStatus::Pending) {
+            return false;
+        }
+        context->finish(
+            op,
+            Clock::now() < op->deadline ? RequestStatus::Cancelled : RequestStatus::Timeout
+        );
         context->advance(*session);
         return op->status == RequestStatus::Cancelled;
     }
@@ -228,10 +269,12 @@ public:
     /// Schedule one callback accepting an optional result and optionally a RequestStatus.
     /// Completion runs in the selected dispatch mode, even for an already completed request.
     /// @throws std::logic_error if a continuation is attached or the client is stopped.
-    template<class F>
+    template <class F>
     void then(F callback) const {
         std::lock_guard lock(context->mutex);
-        if (context->stopped || op->attached) throw std::logic_error("Invalid Cyphal continuation");
+        if (context->stopped || op->attached) {
+            throw std::logic_error("Invalid Cyphal continuation");
+        }
         op->continuation = [ptr = op.get(), fn = std::move(callback)]() mutable {
             if constexpr (std::is_invocable_v<F&, const std::optional<T>&, RequestStatus>) {
                 fn(std::as_const(ptr->value), ptr->status);
@@ -252,12 +295,15 @@ public:
     auto operator co_await() const {
         struct Awaiter {
             CyphalFuture future;
-            // Serialize frame destruction with dispatch. An abandoned continuation then becomes a no-op.
+            // Serialize frame destruction with dispatch. An abandoned continuation then becomes a
+            // no-op.
             std::shared_ptr<int> alive = std::make_shared<int>(0);
-            bool await_ready() const { return future.ready(); }
+            [[nodiscard]] bool await_ready() const { return future.ready(); }
             void await_suspend(std::coroutine_handle<> handle) {
                 future.then([handle, token = std::weak_ptr<int>(alive)](const auto&) {
-                    if (token.lock()) handle.resume();
+                    if (token.lock()) {
+                        handle.resume();
+                    }
                 });
             }
             std::optional<T> await_resume() const { return future.get(); }
@@ -267,27 +313,32 @@ public:
 #endif
 };
 
-/// Client for typed services and registers. Requires C++17 and dynamic allocation. Excluded from Arduino.
-/// Timeout arguments accept std::chrono durations convertible to microseconds.
-/// Destroying the client cancels pending requests and discards undelivered callbacks.
+/// Client for typed services and registers. Requires C++17 and dynamic allocation. Excluded from
+/// Arduino. Timeout arguments accept std::chrono durations convertible to microseconds. Destroying
+/// the client cancels pending requests and discards undelivered callbacks.
 class CyphalAsync : public CyphalInterface {
     using Clock = cyphal_async_detail::Clock;
     using Timeout = cyphal_async_detail::Timeout;
 #ifdef __linux__
     std::thread dispatcher;
 #endif
-    std::shared_ptr<cyphal_async_detail::Context> context = std::make_shared<cyphal_async_detail::Context>();
+    std::shared_ptr<cyphal_async_detail::Context> context =
+        std::make_shared<cyphal_async_detail::Context>();
     std::map<CanardPortID, const void*> ports;
 
-    template<class Request>
+    template <class Request>
     inline static constexpr char type_id = 0;
 
     void receive(const void* response, const CanardRxTransfer& transfer) {
         std::lock_guard lock(context->mutex);
         const auto& meta = transfer.metadata;
-        if (context->stopped) return;
+        if (context->stopped) {
+            return;
+        }
         auto it = context->sessions.find({meta.port_id, meta.remote_node_id});
-        if (it == context->sessions.end()) return;
+        if (it == context->sessions.end()) {
+            return;
+        }
         auto& session = it->second;
         if (session.active != meta.transfer_id) {
             if (session.quarantine.erase(meta.transfer_id) && session.next == meta.transfer_id) {
@@ -301,14 +352,22 @@ class CyphalAsync : public CyphalInterface {
         if (Clock::now() >= op->deadline) {
             context->finish(op, RequestStatus::Timeout);
         } else {
-            context->finish(op, op->receive(response) ? RequestStatus::Success : RequestStatus::InvalidResponse);
+            context->finish(
+                op,
+                op->receive(response) ? RequestStatus::Success : RequestStatus::InvalidResponse
+            );
         }
         context->advance(session);
     }
 
-    template<class T, class Request, class Decode>
-    CyphalFuture<T> submit(CanardNodeID node, CanardPortID port, const Request& request,
-                           Timeout timeout, Decode decode) {
+    template <class T, class Request, class Decode>
+    CyphalFuture<T> submit(
+        CanardNodeID node,
+        CanardPortID port,
+        const Request& request,
+        Timeout timeout,
+        Decode decode
+    ) {
         using Response = typename CyphalServiceTraits<Request>::Response;
         CyphalFuture<T> future(context);
         auto& op = *future.op;
@@ -332,8 +391,13 @@ class CyphalAsync : public CyphalInterface {
                 op.status = RequestStatus::Busy;
                 return future;
             }
-            subscribe<Response>(port, CanardTransferKindResponse,
-                [this](const Response& msg, CanardRxTransfer* transfer) { receive(&msg, *transfer); });
+            subscribe<Response>(
+                port,
+                CanardTransferKindResponse,
+                [this](const Response& msg, CanardRxTransfer* transfer) {
+                    receive(&msg, *transfer);
+                }
+            );
             ports.emplace(port, &type_id<Request>);
         } else if (it->second != &type_id<Request>) {
             op.status = RequestStatus::InvalidArgument;
@@ -363,25 +427,44 @@ class CyphalAsync : public CyphalInterface {
 public:
     using CyphalInterface::CyphalInterface;
 
-    /// Create a shared async client. Supply the local node ID, CAN interface, transmit capacity in frames and utilities.
-    template<class Provider, class Allocator, class... Args>
+    /// Create a shared async client. Supply the local node ID, CAN interface, transmit capacity in
+    /// frames and utilities.
+    template <class Provider, class Allocator, class... Args>
     static std::shared_ptr<CyphalAsync> create_heap(
-        CanardNodeID node, typename Provider::Handler handler, size_t capacity,
-        Args&&... args, const UtilityConfig& config
+        CanardNodeID node,
+        typename Provider::Handler handler,
+        size_t capacity,
+        Args&&... args,
+        const UtilityConfig& config
     ) {
         return create_heap_impl<CyphalAsync, Provider, Allocator, Args...>(
-            node, handler, capacity, std::forward<Args>(args)..., config);
+            node,
+            handler,
+            capacity,
+            std::forward<Args>(args)...,
+            config
+        );
     }
 
     /// Construct in caller-owned storage sized for the allocator, provider and CyphalAsync.
     /// Async operations still require dynamic memory.
-    template<class Provider, class Allocator, class... Args>
+    template <class Provider, class Allocator, class... Args>
     static CyphalAsync* create_bss(
-        std::byte* buffer, CanardNodeID node, typename Provider::Handler handler,
-        size_t capacity, const UtilityConfig& config, Args&&... args
+        std::byte* buffer,
+        CanardNodeID node,
+        typename Provider::Handler handler,
+        size_t capacity,
+        const UtilityConfig& config,
+        Args&&... args
     ) {
         return create_bss_impl<CyphalAsync, Provider, Allocator, Args...>(
-            buffer, node, handler, capacity, config, std::forward<Args>(args)...);
+            buffer,
+            node,
+            handler,
+            capacity,
+            config,
+            std::forward<Args>(args)...
+        );
     }
 
     ~CyphalAsync() override {
@@ -389,7 +472,9 @@ public:
         context->stopped = true;
         for (auto& entry : context->sessions) {
             auto& session = entry.second;
-            for (auto& op : session.queue) op->status = RequestStatus::Cancelled;
+            for (auto& op : session.queue) {
+                op->status = RequestStatus::Cancelled;
+            }
             session.active.reset();
         }
         context->changed.notify_all();
@@ -399,10 +484,14 @@ public:
 #endif
         // Detach captures outside the lock, including callbacks that own their own future.
         for (auto& entry : context->sessions) {
-            for (auto& op : entry.second.queue) op->continuation = {};
+            for (auto& op : entry.second.queue) {
+                op->continuation = {};
+            }
             entry.second.queue.clear();
         }
-        for (auto& op : context->completed) op->continuation = {};
+        for (auto& op : context->completed) {
+            op->continuation = {};
+        }
         context->completed.clear();
     }
 
@@ -413,7 +502,8 @@ public:
         state->dispatch(false);
     }
 
-    /// Service CAN and dispatch completions in one pass. Repeat in manual mode without background workers.
+    /// Service CAN and dispatch completions in one pass. Repeat in manual mode without background
+    /// workers.
     void loop() override {
 #ifdef __linux__
         using namespace std::chrono;
@@ -421,7 +511,8 @@ public:
         if (!has_unsent_frames()) {
             std::lock_guard lock(context->mutex);
             if (context->completed.empty()) {
-                const auto until = std::min(context->next_deadline(), Clock::now() + milliseconds(50));
+                const auto until =
+                    std::min(context->next_deadline(), Clock::now() + milliseconds(CAN_RX_WAIT_MS));
                 wait_ms = std::max(0, int(ceil<milliseconds>(until - Clock::now()).count()));
             }
         }
@@ -433,16 +524,22 @@ public:
     }
 
 #ifdef __linux__
-    /// Start Linux transport and automatic completion dispatch. The transmit delay is in microseconds.
-    void start_threads(uint64_t tx_delay_micros = 50) override {
+    /// Start Linux transport and automatic completion dispatch. The transmit delay is in
+    /// microseconds.
+    void start_threads(uint64_t tx_delay_micros = CAN_TX_DELAY_US) override {
         start_threads(tx_delay_micros, AsyncDispatch::Automatic);
     }
 
-    /// Start Linux transport with a transmit delay in microseconds. In Manual mode call poll() from an application timer.
+    /// Start Linux transport with a transmit delay in microseconds. In Manual mode call poll() from
+    /// an application timer.
     void start_threads(uint64_t tx_delay_micros, AsyncDispatch mode) {
-        if (dispatcher.joinable()) throw std::logic_error("Cyphal dispatcher still running");
+        if (dispatcher.joinable()) {
+            throw std::logic_error("Cyphal dispatcher still running");
+        }
         CyphalInterface::start_threads(tx_delay_micros);
-        if (mode == AsyncDispatch::Manual) return;
+        if (mode == AsyncDispatch::Manual) {
+            return;
+        }
         try {
             std::lock_guard lock(context->mutex);
             dispatcher = std::thread([state = context] { state->dispatch(true); });
@@ -453,7 +550,8 @@ public:
         }
     }
 
-    /// Stop workers from the control thread before switching modes. Pending deadlines continue to run.
+    /// Stop workers from the control thread before switching modes. Pending deadlines continue to
+    /// run.
     void stop_all_threads() override {
         {
             std::lock_guard lock(context->mutex);
@@ -462,8 +560,11 @@ public:
         }
         if (dispatcher.joinable()) {
             // A callback may release the last owner. The worker holds only the context.
-            if (dispatcher.get_id() != std::this_thread::get_id()) dispatcher.join();
-            else if (context->stopped) dispatcher.detach();
+            if (dispatcher.get_id() != std::this_thread::get_id()) {
+                dispatcher.join();
+            } else if (context->stopped) {
+                dispatcher.detach();
+            }
         }
         CyphalInterface::stop_all_threads();
     }
@@ -471,32 +572,51 @@ public:
 
     /// Queue a typed request and return a future for the generated response type.
     /// @param node Server node ID.
-    /// @param port Service ID. Use one request type per port and leave its response subscription to this client.
+    /// @param port Service ID. Use one request type per port and leave its response subscription to
+    /// this client.
     /// @param request Payload copied before returning.
-    /// @param timeout Total time budget including queueing. Up to 32 requests per server and port run in order.
-    template<class Request>
-    auto call_service(CanardNodeID node, CanardPortID port, const Request& request, std::chrono::microseconds timeout) {
+    /// @param timeout Total time budget including queueing. Up to 32 requests per server and port
+    /// run in order.
+    template <class Request>
+    auto call_service(
+        CanardNodeID node,
+        CanardPortID port,
+        const Request& request,
+        std::chrono::microseconds timeout
+    ) {
         using Response = typename CyphalServiceTraits<Request>::Response;
-        return submit<Response>(node, port, request, timeout, [](const Response& msg) { return msg; });
+        return submit<Response>(node, port, request, timeout, [](const Response& msg) {
+            return msg;
+        });
     }
 
-    /// Use the fixed service ID defined by the request type. The timeout includes time in the queue.
-    template<class Request>
-    auto call_service(CanardNodeID node, const Request& request, std::chrono::microseconds timeout) {
+    /// Use the fixed service ID defined by the request type. The timeout includes time in the
+    /// queue.
+    template <class Request>
+    auto
+    call_service(CanardNodeID node, const Request& request, std::chrono::microseconds timeout) {
         return call_service(node, CyphalServiceTraits<Request>::port_id, request, timeout);
     }
 
-    /// Read one bool, float, int32_t, uint32_t or std::string. Names must contain 1 to 255 bytes without NUL.
-    /// A missing register, wrong type or non-scalar numeric value yields InvalidResponse.
-    template<class T>
-    CyphalFuture<T> read_register(CanardNodeID node, std::string_view name, std::chrono::microseconds timeout) {
+    /// Read one bool, float, int32_t, uint32_t or std::string. Names must contain 1 to 255 bytes
+    /// without NUL. A missing register, wrong type or non-scalar numeric value yields
+    /// InvalidResponse.
+    template <class T>
+    CyphalFuture<T>
+    read_register(CanardNodeID node, std::string_view name, std::chrono::microseconds timeout) {
         return access<T>(node, name, nullptr, timeout);
     }
 
-    /// Write a scalar or a string of up to 256 bytes. Return the actual value reported by the server.
-    /// A read-only register yields InvalidResponse. After a timeout, read back before retrying.
-    template<class T>
-    auto write_register(CanardNodeID node, std::string_view name, const T& value, std::chrono::microseconds timeout) {
+    /// Write a scalar or a string of up to 256 bytes. Return the actual value reported by the
+    /// server. A read-only register yields InvalidResponse. After a timeout, read back before
+    /// retrying.
+    template <class T>
+    auto write_register(
+        CanardNodeID node,
+        std::string_view name,
+        const T& value,
+        std::chrono::microseconds timeout
+    ) {
         if constexpr (std::is_convertible_v<const T&, std::string_view>) {
             std::string text(value);
             return access(node, name, &text, timeout);
@@ -506,46 +626,43 @@ public:
     }
 
 private:
-    template<class T>
-    CyphalFuture<T> access(CanardNodeID node, std::string_view name, const T* value, Timeout timeout) {
+    template <class T>
+    CyphalFuture<T>
+    access(CanardNodeID node, std::string_view name, const T* value, Timeout timeout) {
         RegisterAccessRequest request{};
         if (name.empty() || name.size() > sizeof(request.name.name.elements) ||
             name.find('\0') != std::string_view::npos) {
             return invalid<T>();
         }
         request.name.name.count = name.size();
-        std::memcpy(request.name.name.elements, name.data(), name.size());
+        std::memcpy(std::data(request.name.name.elements), name.data(), name.size());
         if (value) {
-            auto& out = request.value;
-            if constexpr (std::is_same_v<T, float>) fill_register_real32(out, *value);
-            else if constexpr (std::is_same_v<T, int32_t>) fill_register_integer32(out, *value);
-            else if constexpr (std::is_same_v<T, uint32_t>) fill_register_natural32(out, *value);
-            else if constexpr (std::is_same_v<T, bool>) fill_register_bit(out, *value);
-            else if constexpr (std::is_same_v<T, std::string>) {
-                if (value->size() > sizeof(out._string.value.elements)) return invalid<T>();
-                fill_register_string(out, *value);
-            } else static_assert(CyphalAlwaysFalse<T>::value, "Unsupported register type");
+            if constexpr (std::is_same_v<T, std::string>) {
+                if (value->size() > uavcan_primitive_String_1_0_value_ARRAY_CAPACITY_) {
+                    return invalid<T>();
+                }
+            }
+            cyphal_register::write(request.value, *value);
         }
-        return submit<T>(node, CyphalServiceTraits<RegisterAccessRequest>::port_id, request, timeout,
+        return submit<T>(
+            node,
+            CyphalServiceTraits<RegisterAccessRequest>::port_id,
+            request,
+            timeout,
             [write = value != nullptr](const RegisterAccessResponse& response) -> std::optional<T> {
-                if (write && !response._mutable) return {};
-                const auto& v = response.value;
-                if constexpr (std::is_same_v<T, float>) {
-                    if (v._tag_ == REGISTER_REAL32_TAG && v.real32.value.count == 1) return v.real32.value.elements[0];
-                } else if constexpr (std::is_same_v<T, int32_t>) {
-                    if (v._tag_ == REGISTER_INTEGER32_TAG && v.integer32.value.count == 1) return v.integer32.value.elements[0];
-                } else if constexpr (std::is_same_v<T, uint32_t>) {
-                    if (v._tag_ == REGISTER_NATURAL32_TAG && v.natural32.value.count == 1) return v.natural32.value.elements[0];
-                } else if constexpr (std::is_same_v<T, bool>) {
-                    if (v._tag_ == REGISTER_BIT_TAG && v.bit.value.count == 1) return (v.bit.value.bitpacked[0] & 1U) != 0;
-                } else if (v._tag_ == REGISTER_STRING_TAG) {
-                    return std::string(reinterpret_cast<const char*>(v._string.value.elements), v._string.value.count);
+                if (write && !response._mutable) {
+                    return {};
+                }
+                T result{};
+                if (cyphal_register::read(response.value, result, true)) {
+                    return result;
                 }
                 return {};
-            });
+            }
+        );
     }
 
-    template<class T>
+    template <class T>
     CyphalFuture<T> invalid() {
         CyphalFuture<T> result(context);
         result.op->status = RequestStatus::InvalidArgument;

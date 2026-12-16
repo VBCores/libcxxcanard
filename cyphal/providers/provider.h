@@ -11,7 +11,7 @@
 #include "libcanard/canard.h"
 
 inline void delete_allocator(AbstractAllocator* allocator) {
-    delete allocator;
+    std::default_delete<AbstractAllocator>{}(allocator);
 }
 
 template <class T>
@@ -58,7 +58,7 @@ protected:
     const size_t CANARD_MTU;
     const size_t WIRE_MTU;
     CanardTxQueue queue;
-    CanardInstance canard;
+    CanardInstance canard{};
     const UtilityConfig& utilities;
     AllocatorPtr allocator;
 
@@ -98,6 +98,7 @@ protected:
 
     virtual void lock_canard() {};
     virtual void unlock_canard() {};
+
 public:
     using Handler = void;
 
@@ -109,12 +110,12 @@ public:
 
     virtual uint32_t len_to_dlc(size_t len) = 0;
     virtual size_t dlc_to_len(uint32_t dlc) = 0;
-    virtual void can_loop(bool no_tx=false) = 0;
+    virtual void can_loop(bool no_tx = false) = 0;
 #ifdef __linux__
     // Providers with a blocking RX wait can honor a shorter application deadline.
     virtual void can_loop_for(int /*timeout_ms*/) { can_loop(); }
 #endif
-    virtual void process_canard_rx(bool all=true) = 0;
+    virtual void process_canard_rx(bool all = true) = 0;
     virtual void update_fdcan_status() {}
     virtual bool read_frame(CanardFrame*, void* data) = 0;
     virtual int write_frame(const CanardTxQueueItem* ti) = 0;

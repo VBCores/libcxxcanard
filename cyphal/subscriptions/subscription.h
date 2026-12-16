@@ -1,7 +1,7 @@
 #pragma once
 
-#include <memory>
 #include <functional>
+#include <memory>
 
 #include "cyphal/cyphal.h"
 #include "cyphal/interfaces.h"
@@ -43,7 +43,7 @@ public:
     // NOLINTEND(modernize-pass-by-value)
 
     /// Build a hardware acceptance filter for this subscription and local node ID.
-    CanardFilter make_filter(CanardNodeID node_id) override{
+    CanardFilter make_filter(CanardNodeID node_id) override {
         CanardFilter out = {};
 
         switch (kind) {
@@ -69,7 +69,5 @@ public:
         handler(object, transfer);
     }
 
-    virtual ~AbstractSubscription() {
-        interface->unsubscribe(port_id, kind);
-    };
+    ~AbstractSubscription() override { interface->unsubscribe(port_id, kind); };
 };

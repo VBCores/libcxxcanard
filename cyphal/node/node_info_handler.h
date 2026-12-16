@@ -14,6 +14,7 @@ using NodeInfoResponse = uavcan_node_GetInfo_Response_1_0;
 class NodeInfoReader : public AbstractSubscription<NodeInfoRequest> {
 private:
     NodeInfoResponse node_info;
+
 public:
     NodeInfoReader(
         InterfacePtr interface,
@@ -23,5 +24,5 @@ public:
         uavcan_node_Version_1_0&& software_version,
         uint64_t software_vcs_revision_id
     );
-    void handler(const NodeInfoRequest&, CanardRxTransfer*) override;
+    void handler(const NodeInfoRequest& request, CanardRxTransfer* transfer) override;
 };
